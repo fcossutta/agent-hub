@@ -1013,6 +1013,17 @@ class TestInboxAutoClose(Base):
         self.assertEqual(b.mark_seen_external({}), 1)  # info note older than 12 h: expired
         self.assertEqual(len(b.pending_inbox()), 2)    # the action request and the agent note stay
 
+    def test_mimir_note_superseded_by_newer(self):
+        b = self.backend
+        now = time.time()
+        mk = lambda i, t, ch: {"id": i, "t": t, "from": "ext:ext:unverified", "to": "p:a",
+                               "body": "[research relay] NÃO precisas de responder. RUJIRA mimir_changed changes=%s height=2916%04d" % (ch, int(t) % 9999)}
+        b._save_inbox("p:a", [mk("o1", now - 300, '{"HALTSIGNINGETH": [1, 0]}'),
+                              mk("o2", now - 200, '{"HALTETHTRADING": [0, 1], "HALTSIGNINGETH": [0, 1]}'),
+                              mk("o3", now - 100, '{"HALTSIGNINGETH": [1, 0]}')])
+        self.assertEqual(b.mark_seen_external({}), 1)   # o1 only: o2 also reports HALTETHTRADING, still the newest for it
+        self.assertEqual(sorted(it["id"] for it in b.pending_inbox()), ["o2", "o3"])
+
     def test_close_brief_of_ended_task_and_seen_result(self):
         b = self.backend
         (self.cfg.state_dir / "board").mkdir(parents=True, exist_ok=True)

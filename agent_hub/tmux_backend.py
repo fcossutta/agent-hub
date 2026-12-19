@@ -1456,8 +1456,20 @@ class TmuxBackend:
     # 12-19: relay notes (sender ext:*) often reach their agent by another path (the case file, the board):
     # the agent never opens the hub inbox, so they stayed "por entregar" for ever.
     INFO_NOTE_RE = re.compile(r"N[ÃA]O precisas de responder", re.I)
-    INFO_NOTE_EXPIRE_S = 12 * 3600
-    SEEN_TOKEN_RE = re.compile(r"\b(ra-\d{8,}-[\w.-]+|(?=[0-9A-Fa-f]*\d)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{10,})\b")
+    INFO_NOTE_EXPIRE_S = 3 * 3600
+    MIMIR_RE = re.compile(r"mimir_changed changes=(\{[^}]*\})")
+    SEEN_TOKEN_RE = re.compile(r"\b(ra-\d{8,}-[\w.-]+|(?=[0-9A-Fa-f]*\d)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{10,})\b"
+                               r"|height=(\d{7,})")
+
+    @classmethod
+    def _mimir_keys(cls, body: str) -> set:
+        m = cls.MIMIR_RE.search(body or "")
+        if not m:
+            return set()
+        try:
+            return set(json.loads(m.group(1)))
+        except ValueError:
+            return set()
 
     def _ended_tasks(self, project: str) -> dict[str, dict]:
         """Board tasks of a project that are no longer active/open: id -> claim."""
@@ -1471,6 +1483,17 @@ class TmuxBackend:
         there; an informational note ("NÃO precisas de responder") is closed as expired after 12 h; a board brief is
         closed when its task ended (done, released, expired) and the note went to the one who held it. Kept on disk."""
         now, closed, ended = time.time(), [], {}
+        newest_mimir: dict[tuple, float] = {}   # (target, key) -> time of the newest open note that reports it
+        for p in self.cfg.inbox_dir.glob("*.json"):
+            try:
+                items = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for it in items if isinstance(items, list) else []:
+                if isinstance(it, dict) and str(it.get("from", "")).startswith("ext:") and not it.get("dismissed"):
+                    for k in self._mimir_keys(str(it.get("body", ""))):
+                        kk = (str(it.get("to", "")), k)
+                        newest_mimir[kk] = max(newest_mimir.get(kk, 0), float(it.get("t", 0)))
         for p in sorted(self.cfg.inbox_dir.glob("*.json")):
             try:
                 items = json.loads(p.read_text(encoding="utf-8"))
@@ -1485,7 +1508,8 @@ class TmuxBackend:
                     continue
                 body = str(it.get("body", ""))
                 text = transcripts.get(str(it.get("to", "")), "")
-                toks = set(self.SEEN_TOKEN_RE.findall(body))
+                toks = {a or b for a, b in self.SEEN_TOKEN_RE.findall(body)}
+                mk = self._mimir_keys(body)
                 task = str(it.get("task", ""))
                 if task:
                     toks.add(task)
@@ -1496,6 +1520,8 @@ class TmuxBackend:
                 how = ""
                 if claim and claim.get("by") == it.get("to"):
                     how = "task_closed"
+                elif mk and all(newest_mimir.get((str(it.get("to", "")), k), 0) > float(it.get("t", 0)) for k in mk):
+                    how = "superseded"     # a newer note reports the same mimir keys: the old values are stale
                 elif text and toks and any(t in text for t in toks):
                     how = "seen_in_conversation"
                 elif self.INFO_NOTE_RE.search(body) and now - float(it.get("t", now)) > self.INFO_NOTE_EXPIRE_S:
@@ -1569,7 +1595,7 @@ class TmuxBackend:
                                 ("autodelivered" if it.get("delivered_by") == "inbox_autodeliver" else
                                  ("delivered" if it.get("delivered_to_pty") else
                                   ("seen" if it.get("read_by") == "seen_in_conversation" else
-                                   ("expired" if it.get("read_by") in ("info_expired", "task_closed") else
+                                   ("expired" if it.get("read_by") in ("info_expired", "task_closed", "superseded") else
                                     ("read" if it.get("read") else "inbox"))))))
         msgs.reverse()
         return msgs

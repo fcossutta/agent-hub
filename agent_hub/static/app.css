@@ -300,3 +300,5 @@ dialog h2 { margin: 0 0 14px; font-size: 19px; font-weight: 800; }
 /* 12-19 reload: only where there is no browser bar (Home Screen app) or on a phone */
 .reload-btn { display: none; font-size: 20px; line-height: 1; padding: 6px 10px; }
 @media (display-mode: standalone), (max-width: 700px) { .reload-btn { display: inline-flex; align-items: center; } }
+.sess-plan { grid-column: 2 / 3; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess-plan.wait { color: var(--acc); }

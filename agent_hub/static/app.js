@@ -354,6 +354,19 @@ function wireLongPress(row, s) {
 
 // 12-19: what the agent waits for (Claude hook + screen agree) and one-tap answers. The hub re-reads the
 // screen at the tap and refuses if the request changed; "Aprovar" = this time only, never "always allow".
+// 12-19 plan_continue: where an approved plan stands for this agent (the Stop hook writes it).
+function planInfo(s) {
+  const p = s.plan;
+  if (!p || !p.state) return null;
+  const busy = s.state === 'working';
+  let text, cls = 'sess-plan';
+  if (p.state === 'continue') text = `▶ Plano: a avançar para ${p.step}`;
+  else if (p.state === 'done') text = '✓ Plano: todos os passos feitos';
+  else if (busy) return null;                       // the operator already answered; the next stop will tell
+  else { text = `⏸ Plano parado em ${p.step || '?'}: ${p.why}`; cls += ' wait'; }
+  return el('div', { cls, text, title: `${p.plan}\n${p.why || ''}` });
+}
+
 function requestBox(s) {
   const r = s.request;
   const q = r.kind === 'question';
@@ -397,6 +410,7 @@ function sessionRow(s, sortable = false) {
   const att = attention(s);
   if (att === 'needs') sub.insertBefore(el('span', { cls: 'badge needs', text: 'à tua espera' }), sub.firstChild);
   const reqBox = (att === 'needs' && s.request) ? requestBox(s) : null;
+  const planLine = planInfo(s);
   const row = el('div', { cls: 'sess' + (openPanes.has(name) ? ' open' : ''), title: `Nome para agentes: ${agentName(s)}\n${s.cwd}`, on: { click: () => {
     if (Date.now() < suppressClickUntil) return;   // the long press already acted
     openPane(name, true);
@@ -404,7 +418,7 @@ function sessionRow(s, sortable = false) {
     stateDot(s),
     el('span', { cls: 'sess-name', text: label(s) }),
     el('span', { cls: 'sess-age', text: ago(s.interaction_seconds ?? s.idle_seconds), title: 'Última mensagem na conversa' }),
-    acts, sub, s.summary ? el('div', { cls: 'sess-sum', text: s.summary, title: 'Resumo automático (Haiku) da conversa' }) : null, reqBox,
+    acts, sub, s.summary ? el('div', { cls: 'sess-sum', text: s.summary, title: 'Resumo automático (Haiku) da conversa' }) : null, planLine, reqBox,
     el('button', { cls: 'star' + (s.favorite ? ' on' : ''), type: 'button', text: s.favorite ? '★' : '☆',
       title: s.favorite ? 'Tirar das preferidas' : 'Marcar como preferida',
       on: { click: (ev) => { ev.stopPropagation(); setFavorite(s, !s.favorite); } } }));

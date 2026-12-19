@@ -132,6 +132,7 @@ class Push:
             self._primed = True
             self._episode = {s.window_id for s in sessions if s.attention == "needs"}
             self._done_seen = {s.window_id for s in sessions if s.attention == "done"}
+            self._plan_seen = {s.window_id: s.plan["t"] for s in sessions if getattr(s, "plan", None)}
             return
         live = set()
         for s in sessions:
@@ -151,6 +152,12 @@ class Push:
                         self.send("done", f"✓ {s.name}", f"Terminou{' · ' + s.title if s.title else ''}", s.name, self._url(s.name))
             else:
                 self._done_seen.discard(wid)
+            pl = getattr(s, "plan", None)
+            if pl and pl.get("t", 0) > self._plan_seen.get(wid, 0):
+                self._plan_seen[wid] = pl["t"]
+                if pl.get("state") == "waiting" and now - pl["t"] < 600:
+                    self.send("needs", f"⏸ {s.name}", f"Plano parado em {pl.get('step') or '?'}: {pl.get('why', '')}"[:180],
+                              s.name, self._url(s.name))
         self._episode &= live
         self._done_seen &= live
 

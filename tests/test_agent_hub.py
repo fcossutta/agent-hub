@@ -954,6 +954,43 @@ class TestSummaries(unittest.TestCase):
         self.assertEqual(out, "OPERADOR: Corrige o XLAYER\nAGENTE: Feito, testes passam.")
 
 
+class TestPlanSignals(Base):
+    def _sess(self, name, wid):
+        import types
+        return types.SimpleNamespace(name=name, window_id=wid, plan=None, attention="", title="", request=None)
+
+    def test_attach_plan_only_when_session_name_matches(self):
+        d = self.cfg.state_dir / "signals" / "plan"
+        d.mkdir(parents=True)
+        now = time.time()
+        (d / "7.json").write_text(json.dumps({"t": now, "pane": "%7", "session": "p:a", "plan": "/x/PLAN_y.md",
+                                               "state": "waiting", "step": "S4", "why": "operador"}))
+        (d / "8.json").write_text(json.dumps({"t": now, "pane": "%8", "session": "p:other", "state": "continue", "step": "S1"}))
+        (d / "9.json").write_text(json.dumps({"t": now - 2 * 86400, "pane": "%9", "session": "p:c", "state": "waiting"}))
+        self.backend._window_panes = lambda: {"@1": ["%7"], "@2": ["%8"], "@3": ["%9"]}
+        ss = [self._sess("p:a", "@1"), self._sess("p:b", "@2"), self._sess("p:c", "@3")]
+        self.backend._attach_plans(ss)
+        self.assertEqual((ss[0].plan["state"], ss[0].plan["step"], ss[0].plan["plan"]), ("waiting", "S4", "PLAN_y.md"))
+        self.assertIsNone(ss[1].plan)      # pane reused by another window: ignore
+        self.assertIsNone(ss[2].plan)      # too old
+
+    def test_push_announces_plan_wait_once(self):
+        from agent_hub.push import Push
+        sent = []
+        pu = Push.__new__(Push)
+        pu.backend = self.backend
+        pu._episode, pu._done_seen, pu._done_last = set(), set(), {}
+        pu._subs = lambda: [1]
+        pu.send = lambda *a, **k: sent.append(a)
+        pu._url = lambda n: "/?s=" + n
+        s = self._sess("p:a", "@1")
+        pu.scan([s])                        # primes
+        s.plan = {"state": "waiting", "step": "S4", "why": "operador", "plan": "PLAN_y.md", "t": time.time()}
+        pu.scan([s]); pu.scan([s])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("S4", sent[0][2])
+
+
 class TestAgyDetection(unittest.TestCase):
     def test_capitalised_process_and_open_brain_folder(self):
         from unittest import mock

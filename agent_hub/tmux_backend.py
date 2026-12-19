@@ -164,6 +164,7 @@ class SessionInfo:
     order: int = -1                 # place in the operator's own order (order.json); -1 = not placed yet
     request: dict | None = None     # 12-19: what the agent waits for (hook + screen agree): tool, text, kind, t
     summary: str = ""               # 12-19: Haiku line "goal — latest state" (summaries.json)
+    plan: dict | None = None        # 12-19: plan_continue hook: {state continue|waiting|done, step, why, plan, t}
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -649,6 +650,10 @@ class TmuxBackend:
                 sess.summary = lines.get(sess.window_id, "")
         except Exception:  # noqa: BLE001 - cosmetic
             pass
+        try:
+            self._attach_plans(sessions)
+        except Exception:  # noqa: BLE001 - cosmetic
+            pass
         sessions.sort(key=lambda x: (x.project, x.window_index, x.name))
         return sessions
 
@@ -717,6 +722,37 @@ class TmuxBackend:
             if isinstance(rec, dict) and str(rec.get("pane", "")) == "%" + p.stem:
                 out[rec["pane"]] = rec
         return out
+
+    PLAN_SIGNAL_MAX_AGE_S = 24 * 3600
+
+    def _attach_plans(self, sessions: list["SessionInfo"]) -> None:
+        """Latest plan_continue record of each window (signals/plan/<pane>.json, written by the Stop hook
+        ~/.claude/hooks/plan_continue.py). Kept only when its session name matches the window."""
+        d = self._signals_dir() / "plan"
+        if not d.is_dir():
+            return
+        recs = {}
+        for p in d.glob("*.json"):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(rec, dict) and str(rec.get("pane", "")) == "%" + p.stem \
+                    and time.time() - float(rec.get("t", 0)) < self.PLAN_SIGNAL_MAX_AGE_S:
+                recs[rec["pane"]] = rec
+        if not recs:
+            return
+        panes = self._window_panes()
+        for sess in sessions:
+            best = None
+            for pane in panes.get(sess.window_id, []):
+                rec = recs.get(pane)
+                if rec and rec.get("session") == sess.name and (best is None or rec["t"] > best["t"]):
+                    best = rec
+            if best:
+                sess.plan = {"state": str(best.get("state", ""))[:16], "step": str(best.get("step", ""))[:40],
+                             "why": str(best.get("why", ""))[:200], "plan": Path(str(best.get("plan", ""))).name[:120],
+                             "t": float(best.get("t", 0))}
 
     def _window_panes(self) -> dict[str, list[str]]:
         proc = self._run_tmux(["list-panes", "-a", "-F", "#{window_id}\t#{pane_id}"], check=False)

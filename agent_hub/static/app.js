@@ -362,6 +362,7 @@ function planInfo(s) {
   let text, cls = 'sess-plan';
   if (p.state === 'continue') text = `▶ Plano: a avançar para ${p.step}`;
   else if (p.state === 'done') text = '✓ Plano: todos os passos feitos';
+  else if (p.state === 'sleep') text = `⏳ Plano: ${p.why}`;
   else if (busy) return null;                       // the operator already answered; the next stop will tell
   else { text = `⏸ Plano parado em ${p.step || '?'}: ${p.why}`; cls += ' wait'; }
   return el('div', { cls, text, title: `${p.plan}\n${p.why || ''}` });

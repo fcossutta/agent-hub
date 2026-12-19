@@ -49,6 +49,14 @@ def _files(text: str) -> set[str]:
     return out
 
 
+def _as_verified(name: str) -> str:
+    """A board name was checked when it entered the board (the MCP sender or a claim holder). post_to_inbox
+    normalizes every sender again and turns an UNMANAGED window name (supa:w20) into ext:..., which never
+    reaches a terminal; the pane: mark keeps it a verified agent."""
+    s = (name or "").strip()
+    return f"pane:{s}" if s and not s.startswith("ext:") and SESSION_NAME_RE.fullmatch(s) else s
+
+
 def project_of(sender: str) -> str:
     """The project of a verified agent sender (`project:window`); '' for anyone else."""
     s = (sender or "").strip()
@@ -186,7 +194,7 @@ class Board:
                    f"result='<uma linha: resultado e onde está>'). Se não a puderes fazer: board_release(claim_id='{c['id']}', "
                    f"done=false, result='<motivo>'). Em ambos os casos {who} recebe a tua resposta.")
             try:
-                item = self.backend.post_to_inbox(target, msg, sender=who, extra={"task": c["id"]})
+                item = self.backend.post_to_inbox(target, msg, sender=_as_verified(who), extra={"task": c["id"]})
                 out["delivery"] = "inbox, typed into its terminal as soon as it is idle"
                 out["message_id"] = item["id"]
             except Exception as exc:  # noqa: BLE001 - the task stays on the board; say so
@@ -224,7 +232,7 @@ class Board:
         msg = (f"[quadro {c.get('project')}: a tarefa {c['id']} que delegaste está {word} por {c.get('by')}]\n"
                f"{c.get('topic')}\nResultado: {c.get('result') or '-'}")
         try:
-            self.backend.post_to_inbox(req, msg, sender=c["by"], extra={"task": c["id"]})
+            self.backend.post_to_inbox(req, msg, sender=_as_verified(c["by"]), extra={"task": c["id"]})
         except Exception as exc:  # noqa: BLE001 - the result is on the board anyway
             import logging
             logging.getLogger(__name__).warning("board: could not tell %s about %s: %s", req, c["id"], exc)

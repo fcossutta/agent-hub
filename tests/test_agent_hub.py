@@ -839,6 +839,14 @@ class TestBoard(Base):
         r = MCPServer(self.backend).handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertIn("board_claim", r["result"]["instructions"])
 
+    def test_board_post_keeps_unmanaged_window_verified(self):
+        # 12-19: supa:w20 (unmanaged window) delegated to selfimprove; the note arrived as ext:supa:w20 and
+        # was never typed. A board name was checked at entry, so it must stay a verified agent.
+        from agent_hub.board import _as_verified
+        self.assertEqual(self.backend.normalize_sender(_as_verified("supa:w20")), "supa:w20")
+        self.assertTrue(self.backend.normalize_sender(_as_verified("ext:x")).startswith("ext:"))
+        self.assertTrue(self.backend.normalize_sender("supa:w20").startswith("ext:"))   # the old path
+
     def test_delegate_between_agents(self):
         from agent_hub.board import Board
         from agent_hub.mcp_server import MCPServer

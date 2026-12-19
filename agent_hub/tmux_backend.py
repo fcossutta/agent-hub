@@ -1453,6 +1453,69 @@ class TmuxBackend:
                               "id": msg_id, "thread_id": it.get("thread_id", "")})
         return {"id": msg_id, "dismissed": True}
 
+    # 12-19: relay notes (sender ext:*) often reach their agent by another path (the case file, the board):
+    # the agent never opens the hub inbox, so they stayed "por entregar" for ever.
+    INFO_NOTE_RE = re.compile(r"N[ÃA]O precisas de responder", re.I)
+    INFO_NOTE_EXPIRE_S = 12 * 3600
+    SEEN_TOKEN_RE = re.compile(r"\b(ra-\d{8,}-[\w.-]+|(?=[0-9A-Fa-f]*\d)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{10,})\b")
+
+    def _ended_tasks(self, project: str) -> dict[str, dict]:
+        """Board tasks of a project that are no longer active/open: id -> claim."""
+        d = self._load_json(self.cfg.state_dir / "board" / f"{project}.json")
+        return {str(c.get("id")): c for c in d.get("claims") or []
+                if isinstance(c, dict) and c.get("status") not in ("active", "open")}
+
+    def mark_seen_external(self, transcripts: dict[str, str]) -> int:
+        """Close external inbox notes the target already knows. `transcripts`: session name -> recent text of its
+        conversation. A note is closed as read when one of its ids (case id `ra-…`, a hash of ≥ 10 hex) appears
+        there; an informational note ("NÃO precisas de responder") is closed as expired after 12 h; a board brief is
+        closed when its task ended (done, released, expired) and the note went to the one who held it. Kept on disk."""
+        now, closed, ended = time.time(), [], {}
+        for p in sorted(self.cfg.inbox_dir.glob("*.json")):
+            try:
+                items = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict) or it.get("read") or it.get("dismissed") or it.get("delivered_to_pty"):
+                    continue
+                if not str(it.get("from", "")).startswith("ext:"):
+                    continue
+                body = str(it.get("body", ""))
+                text = transcripts.get(str(it.get("to", "")), "")
+                toks = set(self.SEEN_TOKEN_RE.findall(body))
+                task = str(it.get("task", ""))
+                if task:
+                    toks.add(task)
+                proj = str(it.get("to", "")).split(":", 1)[0]
+                if task and proj not in ended:
+                    ended[proj] = self._ended_tasks(proj)
+                claim = ended.get(proj, {}).get(task) if task else None
+                how = ""
+                if claim and claim.get("by") == it.get("to"):
+                    how = "task_closed"
+                elif text and toks and any(t in text for t in toks):
+                    how = "seen_in_conversation"
+                elif self.INFO_NOTE_RE.search(body) and now - float(it.get("t", now)) > self.INFO_NOTE_EXPIRE_S:
+                    how = "info_expired"
+                if how:
+                    closed.append((str(it.get("to", "")), str(it.get("id", "")), how))
+        for to, mid, how in closed:
+            with self._locked():
+                items = self._load_inbox(to)
+                it = next((x for x in items if x.get("id") == mid), None)
+                if it is None or it.get("read") or it.get("dismissed") or it.get("delivered_to_pty"):
+                    continue
+                it["read"] = True
+                it["read_by"] = how
+                it["read_at"] = round(now, 2)
+                self._save_inbox(to, items)
+            self._append_bus_log({"t": round(now, 2), "event": "inbox_auto_close", "from": "hub", "to": to,
+                                  "id": mid, "how": how})
+        return len(closed)
+
     def agent_conversations(self, limit: int = 80) -> list[dict]:
         """Agent-to-agent messages from the bus log, newest first: who wrote to whom, when, how it
         arrived (typed into the terminal, or waiting in / delivered from / cancelled in the inbox)."""
@@ -1504,7 +1567,10 @@ class TmuxBackend:
                 if m["how"] == "inbox":
                     m["how"] = ("cancelled" if it.get("dismissed") else
                                 ("autodelivered" if it.get("delivered_by") == "inbox_autodeliver" else
-                                 ("delivered" if it.get("delivered_to_pty") else ("read" if it.get("read") else "inbox"))))
+                                 ("delivered" if it.get("delivered_to_pty") else
+                                  ("seen" if it.get("read_by") == "seen_in_conversation" else
+                                   ("expired" if it.get("read_by") in ("info_expired", "task_closed") else
+                                    ("read" if it.get("read") else "inbox"))))))
         msgs.reverse()
         return msgs
 

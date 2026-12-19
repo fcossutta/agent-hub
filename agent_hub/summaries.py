@@ -89,6 +89,22 @@ class Summaries:
                 return hits[0]
         return None
 
+    def recent_text_by_window(self, max_bytes: int = 4_000_000) -> dict[str, str]:
+        """window id -> the raw tail of that Claude conversation (for inbox auto-close; never stored)."""
+        out = {}
+        for w in self._windows():
+            p = self._transcript(w["resume_id"])
+            if not p:
+                continue
+            try:
+                with open(p, "rb") as f:
+                    f.seek(0, 2)
+                    f.seek(max(0, f.tell() - max_bytes))
+                    out[w["window_id"]] = f.read().decode("utf-8", errors="replace")
+            except OSError:
+                continue
+        return out
+
     def by_window(self) -> dict[str, str]:
         """window id -> summary line (for the session list)."""
         data = self.load()

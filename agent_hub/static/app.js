@@ -541,7 +541,7 @@ function pairLine(from, to, cls) {
   const tip = (n) => { const [raw, s] = whoSession(n); return s ? `${agentName(s)}: ${label(s)}` : raw; };
   return el('div', { cls, title: `${tip(from)}\n→ ${tip(to)}`, text: `${whoText(from)} → ${whoText(to)}` });
 }
-const HOW_TEXT = { terminal: ['escrito no terminal', 'ok'], autodelivered: ['entregue pelo hub quando ficou livre', 'ok'], read: ['lida pelo agente na caixa', 'ok'], delivered: ['entregue por ti', 'ok'], inbox: ['por entregar', 'wait'], cancelled: ['cancelada', 'off'] };
+const HOW_TEXT = { terminal: ['escrito no terminal', 'ok'], autodelivered: ['entregue pelo hub quando ficou livre', 'ok'], read: ['lida pelo agente na caixa', 'ok'], seen: ['o agente já a tinha (vista na conversa)', 'ok'], expired: ['fechada pelo hub (aviso antigo ou tarefa já terminada)', 'off'], delivered: ['entregue por ti', 'ok'], inbox: ['por entregar', 'wait'], cancelled: ['cancelada', 'off'] };
 function renderInboxBody(box) {
   clear(box);
   const n = state.inbox.length;

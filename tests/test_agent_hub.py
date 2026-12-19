@@ -991,6 +991,45 @@ class TestPlanSignals(Base):
         self.assertIn("S4", sent[0][2])
 
 
+class TestInboxAutoClose(Base):
+    def test_close_seen_and_expired_external_notes(self):
+        b = self.backend
+        now = time.time()
+        b._save_inbox("p:a", [
+            {"id": "m1", "t": now, "from": "ext:relay", "to": "p:a", "body": "NÃO precisas de responder. CASO ra-1797688461-b-blind: x"},
+            {"id": "m2", "t": now, "from": "ext:relay", "to": "p:a", "body": "NÃO precisas de responder. mimir HALTETHTRADING 0->1"},
+            {"id": "m3", "t": now, "from": "ext:relay", "to": "p:a", "body": "Pede ação: verifica 0x9f3c2a7b1d4e"},
+            {"id": "m4", "t": now, "from": "p:b", "to": "p:a", "body": "ra-1797688461-b-blind de um agente"}])
+        self.assertEqual(len(b.pending_inbox()), 4)
+        n = b.mark_seen_external({"p:a": "... a tratar o caso ra-1797688461-b-blind ..."})
+        self.assertEqual(n, 1)
+        left = {it["body"][:30] for it in b.pending_inbox()}
+        self.assertEqual(len(left), 3)                 # agent-to-agent and unseen notes stay
+        items = b._load_inbox("p:a")
+        for it in items:
+            if "HALTETH" in it["body"]:
+                it["t"] = time.time() - 13 * 3600
+        b._save_inbox("p:a", items)
+        self.assertEqual(b.mark_seen_external({}), 1)  # info note older than 12 h: expired
+        self.assertEqual(len(b.pending_inbox()), 2)    # the action request and the agent note stay
+
+    def test_close_brief_of_ended_task_and_seen_result(self):
+        b = self.backend
+        (self.cfg.state_dir / "board").mkdir(parents=True, exist_ok=True)
+        b._save_json(self.cfg.state_dir / "board" / "p.json", {"claims": [
+            {"id": "97faf137", "status": "done", "by": "p:a", "assigned_by": "p:b"},
+            {"id": "11112222", "status": "active", "by": "p:a", "assigned_by": "p:b"}], "findings": []})
+        now = time.time()
+        b._save_inbox("p:a", [
+            {"id": "a1", "t": now, "from": "ext:p:b", "to": "p:a", "task": "97faf137", "body": "[tarefa delegada 97faf137] x"},
+            {"id": "a2", "t": now, "from": "ext:p:b", "to": "p:a", "task": "11112222", "body": "[tarefa delegada 11112222] y"}])
+        b._save_inbox("p:b", [
+            {"id": "b1", "t": now, "from": "ext:p:a", "to": "p:b", "task": "97faf137", "body": "[a tarefa 97faf137 está FEITA] z"}])
+        self.assertEqual(b.mark_seen_external({}), 1)              # only the brief of the ended task
+        self.assertEqual(b.mark_seen_external({"p:b": "li o 97faf137"}), 1)   # result seen by the requester
+        self.assertEqual([it["id"] for it in b.pending_inbox()], ["a2"])
+
+
 class TestAgyDetection(unittest.TestCase):
     def test_capitalised_process_and_open_brain_folder(self):
         from unittest import mock

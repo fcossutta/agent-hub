@@ -251,8 +251,22 @@ class AgentHubServer:
                     await asyncio.to_thread(self.push.scan)
                 if n % 30 == 0:
                     await asyncio.to_thread(self._summarize_one)
+                if n % 30 == 15:
+                    await asyncio.to_thread(self._close_seen_inbox)
             except Exception:  # noqa: BLE001
                 logger.exception("push notify failed")
+
+    def _close_seen_inbox(self) -> None:
+        """Close external inbox notes the target agent already knows (see TmuxBackend.mark_seen_external)."""
+        from .summaries import Summaries
+        b = self.backend
+        if not any(str(it.get("from", "")).startswith("ext:") for it in b.pending_inbox()):
+            return
+        texts = Summaries(b).recent_text_by_window()
+        by_name = {s.name: texts[s.window_id] for s in b.list_sessions() if s.window_id in texts}
+        n = b.mark_seen_external(by_name)
+        if n:
+            logger.info("closed %d external inbox note(s) the agent already had", n)
 
     def _summarize_one(self) -> None:
         from .summaries import Summaries

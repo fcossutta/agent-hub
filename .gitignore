@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+work/
+# the live launchd job holds this machine's login, paths and host: only the .example files are public
+launchd/*.plist
+.DS_Store

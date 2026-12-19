@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Claude Code status line (agent hub, 2026-12-17). Prints a short status line, and saves this account's
+plan limits (rate_limits.five_hour / seven_day, from the status-line JSON Claude Code passes on stdin) to
+~/.cache/agent-hub-usage/<account>.json so the hub's Contas tab can show them. No tokens or secrets are
+read or written: only the percentages and reset times that Claude Code itself hands to this script."""
+import json, os, sys, time
+
+ACCOUNTS = {".claude-conta1": "claude-fc", ".claude-conta2": "claude-pop", ".claude": "claude"}
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    data = {}
+cfg = os.path.basename((os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")).rstrip("/"))
+acct = ACCOUNTS.get(cfg, cfg.lstrip(".") or "claude")
+rl = data.get("rate_limits") or {}
+
+
+def window(name):
+    w = rl.get(name) or {}
+    pct = w.get("used_percentage")
+    return {"used_percentage": pct, "resets_at": w.get("resets_at")} if pct is not None else None
+
+
+five, week = window("five_hour"), window("seven_day")
+if five or week:
+    d = os.path.expanduser("~/.cache/agent-hub-usage")
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        rec = {"account": acct, "five_hour": five, "seven_day": week, "updated": time.time(),
+               "model": ((data.get("model") or {}).get("display_name") or "")}
+        tmp = os.path.join(d, f".{acct}.{os.getpid()}.tmp")
+        with open(tmp, "w") as f:
+            json.dump(rec, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, os.path.join(d, f"{acct}.json"))
+    except OSError:
+        pass
+
+parts = [acct]
+model = (data.get("model") or {}).get("display_name")
+if model:
+    parts.append(model)
+if five:
+    parts.append(f"5h {five['used_percentage']:.0f}%")
+if week:
+    parts.append(f"7d {week['used_percentage']:.0f}%")
+ctx = (data.get("context_window") or {}).get("used_percentage")
+if ctx is not None:
+    parts.append(f"ctx {ctx:.0f}%")
+print(" · ".join(parts))

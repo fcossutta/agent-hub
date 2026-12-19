@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>AGENT_HUB_ALLOWED_LOGINS</key>
+		<string>you@example.com</string>
+		<key>AGENT_HUB_ALLOW_SPAWN</key>
+		<string>0</string>
+		<key>AGENT_HUB_DEFAULT_CWD</key>
+		<string>/Users/YOU/Documents/42/supabot</string>
+		<key>AGENT_HUB_GATEWAY_DIR</key>
+		<string>~/Services/gateway</string>
+		<key>AGENT_HUB_HOST</key>
+		<string>127.0.0.1</string>
+		<key>AGENT_HUB_PORT</key>
+		<string>8765</string>
+		<key>AGENT_HUB_PUBLIC_HOST</key>
+		<string>hub.example.com</string>
+		<key>AGENT_HUB_SPECS_DIR</key>
+		<string>/Users/YOU/Documents/42/supabot/specs</string>
+		<key>AGENT_HUB_WORK_DIR</key>
+		<string>/Users/YOU/Services/agent-hub/work</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.example.agent-hub</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/YOU/Services/agent-hub/bin/agent-hub</string>
+		<string>serve</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/YOU/.agent-hub/agent-hub.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/YOU/.agent-hub/agent-hub.log</string>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>WorkingDirectory</key>
+	<string>/Users/YOU/Services/agent-hub</string>
+</dict>
+</plist>

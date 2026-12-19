@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#13161b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Agentes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Agent Hub</title>
+<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <button id="sideBtn" class="ghost side-btn" type="button" title="Esconder ou mostrar a lista (Ctrl+Shift+B)">☰</button>
+    <h1>Agent Hub</h1>
+    <span class="host" id="hostName"></span>
+  </div>
+  <div class="top-actions">
+    <button id="needBtn" class="chip need hidden" type="button" title="Ir para o próximo agente à tua espera"></button>
+    <button id="pauseBtn" class="chip" type="button" title="Mensagens entre agentes">Mensagens: ligadas</button>
+    <button id="reloadBtn" class="ghost reload-btn" type="button" title="Recarregar a página (a app no ecrã principal não tem botão de recarregar)" aria-label="Recarregar">↻</button>
+    <button id="newBtn" class="primary" type="button">Nova sessão</button>
+  </div>
+</header>
+
+<div class="app">
+  <aside class="side">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" type="button" data-tab="sessions" role="tab">Sessões <span id="sessCount" class="count">0</span></button>
+      <button class="tab" type="button" data-tab="inbox" role="tab">Conversas <span id="inboxCount" class="count">0</span></button>
+      <button class="tab" type="button" data-tab="board" role="tab">Quadro</button>
+      <button class="tab" type="button" data-tab="usage" role="tab">Contas</button>
+      <button class="tab" type="button" data-tab="specs" role="tab">Specs</button>
+    </nav>
+
+    <section id="tab-sessions" class="tab-body">
+      <div class="filter-row">
+        <input id="filter" class="filter" type="search" placeholder="Procurar sessão, pasta ou tarefa" autocomplete="off">
+        <button id="sortBtn" class="ghost sort-btn" type="button"></button>
+      </div>
+      <div id="kindChips" class="kind-chips" role="group" aria-label="Mostrar só"></div>
+      <div id="sessionsList" class="list"></div>
+    </section>
+
+    <section id="tab-inbox" class="tab-body hidden">
+      <p class="hint">Conversas entre agentes. Entre agentes do mesmo tmux (ou com 💬) entram sozinhas no terminal. Só as outras ficam "por entregar".</p>
+      <div id="inboxBox" class="list"></div>
+    </section>
+
+    <section id="tab-board" class="tab-body hidden">
+      <p class="hint">Quadro de cada projeto (sessão tmux): o que os agentes reservaram e as descobertas que partilham. Os agentes só veem o do próprio projeto.</p>
+      <div id="boardProjects" class="kind-chips"></div>
+      <input id="boardQ" class="filter" type="search" placeholder="Procurar nas descobertas" autocomplete="off">
+      <div id="boardBox" class="list"></div>
+    </section>
+
+    <section id="tab-usage" class="tab-body hidden">
+      <p class="hint">Limites do plano de cada conta. Os do Claude atualizam-se quando uma sessão dessa conta responde.</p>
+      <div id="usageBox" class="list"></div>
+      <div id="pushBox" class="list"></div>
+    </section>
+
+    <section id="tab-specs" class="tab-body hidden">
+      <p class="hint">Specs mais recentes. "Enviar" pede a uma sessão que leia o ficheiro.</p>
+      <div id="specsBox" class="list"></div>
+    </section>
+    <div id="sideGrip" class="side-grip" title="Arrastar para mudar a largura"></div>
+  </aside>
+
+  <main id="panes" class="panes"></main>
+</div>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<dialog id="newModal">
+  <form id="newForm" method="dialog">
+    <h2>Nova sessão</h2>
+    <div class="grid2">
+      <div class="field">
+        <label for="fProject">Projeto (sessão tmux)</label>
+        <input id="fProject" required value="supa" pattern="[a-zA-Z][a-zA-Z0-9_\-]{0,31}">
+      </div>
+      <div class="field">
+        <label for="fName">Nome da janela</label>
+        <input id="fName" required placeholder="ex.: claude, codex" pattern="[a-zA-Z][a-zA-Z0-9_\-]{0,31}">
+      </div>
+    </div>
+    <div class="field">
+      <label for="fProfile">Agente</label>
+      <select id="fProfile">
+        <option value="claude-pop">claude-pop (~/.claude-conta2)</option>
+        <option value="claude-fc">claude-fc (~/.claude-conta1)</option>
+        <option value="codex">codex (sandbox do Codex)</option>
+        <option value="agy">agy (Antigravity, sem sandbox)</option>
+        <option value="local">local (modelo local, só em worktree)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="fCwd">Pasta de trabalho</label>
+      <div class="cwd-row">
+        <input id="fCwd" autocomplete="off">
+        <button type="button" id="cwdPick" class="ghost" title="Escolher a pasta">📁 Escolher</button>
+      </div>
+      <div id="dirBox" class="dir-box hidden"></div>
+    </div>
+    <label id="rcWrap" class="check"><input id="fRc" type="checkbox" checked> Ligar o Remote Control do Claude</label>
+    <label class="check"><input id="fRead" type="checkbox"> Deixar outros agentes ler este ecrã</label>
+    <div class="actions">
+      <button type="button" id="newCancel">Cancelar</button>
+      <button type="submit" class="primary">Abrir</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="deliverModal">
+  <h2>Entregar esta mensagem?</h2>
+  <p id="deliverHead" class="hint"></p>
+  <div id="deliverBody" class="full-body"></div>
+  <p class="hint">O texto é colado no terminal do agente e enviado. Os caracteres de controlo são removidos.</p>
+  <div class="actions">
+    <button type="button" id="deliverCancel">Cancelar</button>
+    <button type="button" id="deliverOk" class="primary">Entregar</button>
+  </div>
+</dialog>
+
+<dialog id="copyModal" class="copy-modal">
+  <div class="copy-head">
+    <h2>Copiar do ecrã</h2>
+    <div class="row-tight">
+      <button type="button" id="copyAll">Copiar tudo</button>
+      <button type="button" id="copyClose" class="primary">Fechar</button>
+    </div>
+  </div>
+  <p class="hint">Texto recente desta sessão. Seleciona o que queres e copia, ou usa "Copiar tudo".</p>
+  <div id="copyBlocks" class="copy-blocks"></div>
+</dialog>
+
+<dialog id="specModal">
+  <h2>Enviar spec</h2>
+  <p id="specHead" class="hint"></p>
+  <div class="field">
+    <label for="specTarget">Para a sessão</label>
+    <select id="specTarget"></select>
+  </div>
+  <div class="actions">
+    <button type="button" id="specCancel">Cancelar</button>
+    <button type="button" id="specOk" class="primary">Enviar</button>
+  </div>
+</dialog>
+
+<script src="/static/vendor/xterm.js"></script>
+<script src="/static/vendor/addon-fit.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

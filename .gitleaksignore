@@ -1,0 +1,2 @@
+# false positive: identifier "TwoKeyMap" inside minified xterm.js (vendor, MIT)
+agent_hub/static/vendor/xterm.js:generic-api-key:1

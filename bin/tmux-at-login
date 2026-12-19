@@ -1,0 +1,15 @@
+#!/bin/bash
+# At login (LaunchAgent, see launchd/tmux-at-login.plist.example): if no tmux server runs, open Ghostty with
+# `tmux new -A -s supa`. The server then has Ghostty's macOS (TCC) access to ~/Documents, which a
+# server started by launchd lacks. The agent hub notices the new server within a minute and restores
+# the windows of the last snapshot (see agent_hub/restore.py). Touch ~/.agent-hub/NO_AUTO_RESTORE to
+# turn the restore off; this script then still opens tmux.
+set -u
+TMUX_BIN=/opt/homebrew/bin/tmux
+sleep 20                                  # let the desktop and Ghostty's launch services settle
+if "$TMUX_BIN" -N list-sessions >/dev/null 2>&1; then
+  echo "$(date -u +%FT%TZ) tmux already running"
+  exit 0
+fi
+echo "$(date -u +%FT%TZ) opening Ghostty with tmux supa"
+/usr/bin/open -na Ghostty --args -e "$TMUX_BIN" new-session -A -s supa

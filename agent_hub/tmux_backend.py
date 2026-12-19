@@ -727,7 +727,7 @@ class TmuxBackend:
 
     def _attach_plans(self, sessions: list["SessionInfo"]) -> None:
         """Latest plan_continue record of each window (signals/plan/<pane>.json, written by the Stop hook
-        ~/.claude/hooks/plan_continue.py). Kept only when its session name matches the window."""
+        ~/.claude/hooks/plan_continue.py). Kept only when it names this window (a pane id can be reused)."""
         d = self._signals_dir() / "plan"
         if not d.is_dir():
             return
@@ -747,7 +747,7 @@ class TmuxBackend:
             best = None
             for pane in panes.get(sess.window_id, []):
                 rec = recs.get(pane)
-                if rec and rec.get("session") == sess.name and (best is None or rec["t"] > best["t"]):
+                if rec and rec.get("window_id") == sess.window_id and (best is None or rec["t"] > best["t"]):
                     best = rec
             if best:
                 sess.plan = {"state": str(best.get("state", ""))[:16], "step": str(best.get("step", ""))[:40],

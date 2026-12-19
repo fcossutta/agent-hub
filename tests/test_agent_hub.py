@@ -963,10 +963,10 @@ class TestPlanSignals(Base):
         d = self.cfg.state_dir / "signals" / "plan"
         d.mkdir(parents=True)
         now = time.time()
-        (d / "7.json").write_text(json.dumps({"t": now, "pane": "%7", "session": "p:a", "plan": "/x/PLAN_y.md",
+        (d / "7.json").write_text(json.dumps({"t": now, "pane": "%7", "window_id": "@1", "plan": "/x/PLAN_y.md",
                                                "state": "waiting", "step": "S4", "why": "operador"}))
-        (d / "8.json").write_text(json.dumps({"t": now, "pane": "%8", "session": "p:other", "state": "continue", "step": "S1"}))
-        (d / "9.json").write_text(json.dumps({"t": now - 2 * 86400, "pane": "%9", "session": "p:c", "state": "waiting"}))
+        (d / "8.json").write_text(json.dumps({"t": now, "pane": "%8", "window_id": "@9", "state": "continue", "step": "S1"}))
+        (d / "9.json").write_text(json.dumps({"t": now - 2 * 86400, "pane": "%9", "window_id": "@3", "state": "waiting"}))
         self.backend._window_panes = lambda: {"@1": ["%7"], "@2": ["%8"], "@3": ["%9"]}
         ss = [self._sess("p:a", "@1"), self._sess("p:b", "@2"), self._sess("p:c", "@3")]
         self.backend._attach_plans(ss)

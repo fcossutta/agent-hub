@@ -138,8 +138,20 @@
       <button type="button" id="copyClose" class="primary">Fechar</button>
     </div>
   </div>
-  <p class="hint">Texto recente desta sessão. Seleciona o que queres e copia, ou usa "Copiar tudo".</p>
+  <p class="hint">Texto recente desta sessão. Toque longo para selecionar uma parte e copiar, ou usa "Copiar tudo". Os links abrem com um toque.</p>
   <div id="copyBlocks" class="copy-blocks"></div>
+</dialog>
+
+<dialog id="imgModal" class="copy-modal">
+  <div class="copy-head">
+    <h2 id="imgTitle">Imagens enviadas</h2>
+    <div class="row-tight">
+      <button type="button" id="imgBack" class="hidden">‹ Todas</button>
+      <button type="button" id="imgClose" class="primary">Fechar</button>
+    </div>
+  </div>
+  <p id="imgHint" class="hint">As imagens que mandaste a esta sessão, a mais recente primeiro. Toca numa para a ver grande.</p>
+  <div id="imgBody" class="copy-blocks"></div>
 </dialog>
 
 <dialog id="specModal">

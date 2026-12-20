@@ -530,12 +530,22 @@ class AgentHubServer:
                     ev = await asyncio.to_thread(b.deliver_inbox_to_pty, sname, parts[2])
                     await self._send_json(writer, 200, {"ok": True, "event": ev})
                     return
+                if len(parts) == 2 and parts[1] == "images" and method == "GET":
+                    await self._send_json(writer, 200, {"session": sname, "images": await asyncio.to_thread(b.session_images, sname)})
+                    return
                 if len(parts) == 2 and parts[1] == "capture" and method == "GET":
                     lines = _int_param(qs, "lines", 120, 1, 2000)
                     text = await asyncio.to_thread(b.read_session, sname, lines=lines, raw=False, as_agent=False)
                     await self._send_json(writer, 200, {"session": sname, "text": text})
                     return
 
+            if method == "GET" and path.startswith("/api/drops/"):
+                got = await asyncio.to_thread(b.drop_image, path[len("/api/drops/"):])
+                if not got:
+                    await self._send_json(writer, 404, {"error": "image gone (not in any conversation)"})
+                    return
+                await self._send_raw(writer, 200, got[0], got[1])
+                return
             if method == "GET" and path == "/api/inbox":
                 pending = await asyncio.to_thread(b.pending_inbox)
                 talk = await asyncio.to_thread(b.agent_conversations)

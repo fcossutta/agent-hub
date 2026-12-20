@@ -779,6 +779,7 @@ function openPane(name, solo) {
       el('button', { cls: 'ghost back', type: 'button', text: '‹', title: 'Voltar à lista', on: { click: () => closePane(name) } }),
       el('div', { cls: 'pane-title' }, titleEl, subEl),
       el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Copiar', title: 'Ver o texto recente em blocos, cada um com botão de copiar', on: { click: () => openCopy(name) } }),
+      el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Imagens', title: 'Ver as imagens que mandaste a esta sessão', on: { click: () => openImages(name) } }),
       el('div', { cls: 'row-tight' },
         el('button', { cls: 'ghost bar-toggle', type: 'button', text: 'Barra de texto', title: 'Mostrar ou esconder a barra para escrever a mensagem inteira',
           on: { click: () => { paneEl.classList.toggle('show-bar'); refitAll(); if (paneEl.classList.contains('show-bar')) input.focus(); } } }),
@@ -831,7 +832,7 @@ function openPane(name, solo) {
     entry.term = term; entry.fit = fit; entry.ws = ws;
     let chordT = null;
     term.onWriteParsed(() => { clearTimeout(chordT); chordT = setTimeout(() => chords.update(screenTail(term)), 250); });
-    wireTouchScroll(termEl, term, ws);
+    wireTouchScroll(termEl, term, ws, name);
     if (!isPhone()) term.focus();   // on a phone the keyboard would cover the screen
   } else {
     const pre = el('pre', { cls: 'pane-fallback' });
@@ -923,15 +924,18 @@ function screenTail(term, n = 25) {
 // history scrolls in tmux copy mode; dragging back to the bottom leaves copy mode (Esc also does).
 // The touches land on a still layer over the terminal: xterm replaces its row elements on every tmux
 // redraw, and a touch whose target element is removed stops delivering move events.
-function wireTouchScroll(termEl, term, ws) {
+function wireTouchScroll(termEl, term, ws, name) {
   const layer = el('div', { cls: 'touch-layer' });
   termEl.appendChild(layer);
-  let lastY = null, acc = 0, col = 1, row = 1;
+  let lastY = null, acc = 0, col = 1, row = 1, sx = 0, sy = 0, moved = false, t0 = 0, pressT = null, pressed = false;
   const lineH = () => Math.max(8, termEl.clientHeight / Math.max(1, term.rows));
   layer.addEventListener('touchstart', (ev) => {
     if (ev.touches.length !== 1) { lastY = null; return; }
     const t = ev.touches[0], r = termEl.getBoundingClientRect();
     lastY = t.clientY; acc = 0;
+    sx = t.clientX; sy = t.clientY; moved = false; t0 = Date.now();
+    clearTimeout(pressT);
+    pressT = setTimeout(() => { if (!moved && lastY !== null) { lastY = null; pressed = true; openCopy(name); } }, 550);
     col = Math.min(term.cols, Math.max(1, Math.floor((t.clientX - r.left) / (r.width / term.cols)) + 1));
     row = Math.min(term.rows, Math.max(1, Math.floor((t.clientY - r.top) / lineH()) + 1));
   }, { passive: true });
@@ -939,6 +943,7 @@ function wireTouchScroll(termEl, term, ws) {
     if (lastY === null || ev.touches.length !== 1) return;
     ev.preventDefault();
     const y = ev.touches[0].clientY;
+    if (!moved && Math.hypot(ev.touches[0].clientX - sx, y - sy) > 8) { moved = true; clearTimeout(pressT); }
     acc += y - lastY; lastY = y;
     const step = lineH();
     let seq = '';
@@ -949,8 +954,20 @@ function wireTouchScroll(termEl, term, ws) {
     }
     if (seq && ws.readyState === 1) ws.send(JSON.stringify({ type: 'input', data: seq }));
   }, { passive: false });
-  const end = () => { lastY = null; };
-  layer.addEventListener('touchend', end, { passive: true });
+  const end = () => { lastY = null; clearTimeout(pressT); };
+  // 12-20: a tap (no drag) opens what is under the finger: a link, a sent image; a long press opens
+  // the copy view, where a part of the text can be selected (the terminal itself has no selection on a phone)
+  layer.addEventListener('touchend', (ev) => {
+    const wasTap = !moved && !pressed && lastY !== null && Date.now() - t0 < 550;
+    end(); pressed = false;
+    if (!wasTap) return;
+    const hit = tapTarget(term, row, col);
+    if (!hit) return;
+    ev.preventDefault();
+    if (hit.kind === 'url') window.open(hit.value, '_blank', 'noopener');
+    else if (hit.kind === 'drop') openImages(name, hit.value);
+    else openImages(name);
+  }, { passive: false });
   layer.addEventListener('touchcancel', end, { passive: true });
 }
 
@@ -968,6 +985,93 @@ function closePane(name) {
 }
 
 function refitAll() { setTimeout(() => { for (const e of openPanes.values()) if (e.fit) e.fit.fit(); }, 50); }
+
+// ── links and sent images (12-20) ────────────────────────────────────────
+const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g;
+const DROP_RE = /drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)/g;
+const IMGREF_RE = /\[Image #\d+\]/g;
+// The text around a screen row as one string: Claude Code breaks a long URL onto the next line (indented),
+// so a line that reaches the right edge is joined to the next one without its leading spaces.
+function tapTarget(term, row, col) {
+  const buf = term.buffer.active, y0 = buf.viewportY + row - 1;
+  const get = (y) => { const l = buf.getLine(y); return l ? l.translateToString(true) : ''; };
+  const full = (t) => t.length >= term.cols - 4;
+  let a = y0; while (a > y0 - 4 && a > 0 && full(get(a - 1))) a--;
+  let z = y0; while (z < y0 + 4 && z < buf.length - 1 && full(get(z))) z++;
+  let text = '', pos = -1;
+  for (let y = a; y <= z; y++) {
+    let line = get(y), shift = 0;
+    if (y > a) { const lead = line.length - line.trimStart().length; line = line.slice(lead); shift = lead; }
+    if (y === y0) { const c = col - 1 - shift; if (c < 0 || c > line.length) return null; pos = text.length + c; }
+    text += line;
+  }
+  for (const [re, kind] of [[URL_RE, 'url'], [DROP_RE, 'drop'], [IMGREF_RE, 'ref']]) {
+    for (const m of text.matchAll(re)) {
+      if (pos >= m.index && pos <= m.index + m[0].length) return { kind, value: m[0].replace(/[.,;:]+$/, '') };
+    }
+  }
+  return null;
+}
+// Text with its links (open in a new tab) and sent-image names (open the image) made tappable
+function linkified(text, name) {
+  const pre = el('pre', { cls: 'copy-text' });
+  const re = /https?:\/\/[^\s<>"'`)\]]+|drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)/g;
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > at) pre.appendChild(document.createTextNode(text.slice(at, m.index)));
+    const v = m[0].replace(/[.,;:]+$/, '');
+    const link = el('a', { text: v });
+    if (v.startsWith('http')) { link.href = v; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+    else { link.href = '#'; link.addEventListener('click', (ev) => { ev.preventDefault(); openImages(name, v); }); }
+    pre.appendChild(link);
+    if (v.length < m[0].length) pre.appendChild(document.createTextNode(m[0].slice(v.length)));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) pre.appendChild(document.createTextNode(text.slice(at)));
+  return pre;
+}
+let imgSession = '', imgList = [];
+async function openImages(name, file) {
+  imgSession = name;
+  const dlg = $('imgModal');
+  try {
+    imgList = (await api(`/api/sessions/${encodeURIComponent(name)}/images`)).images || [];
+  } catch (e) { imgList = []; }
+  if (file) showImage(file); else showImageGrid();
+  if (!dlg.open) dlg.showModal();
+}
+function imgWhen(t) { return t ? new Date(t * 1000).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''; }
+function showImageGrid() {
+  const body = $('imgBody');
+  clear(body);
+  $('imgBack').classList.add('hidden');
+  $('imgHint').classList.remove('hidden');
+  $('imgTitle').textContent = `Imagens enviadas · ${imgSession}`;
+  if (!imgList.length) { body.appendChild(el('p', { cls: 'hint', text: 'Ainda não mandaste imagens a esta sessão.' })); return; }
+  const grid = el('div', { cls: 'img-grid' });
+  for (const it of imgList) {
+    const img = el('img', { title: it.file });
+    img.loading = 'lazy'; img.alt = it.file; img.src = `/api/drops/${it.file}`;
+    img.addEventListener('error', () => { img.replaceWith(el('div', { cls: 'img-gone', text: 'Já não existe' })); });
+    grid.appendChild(el('button', { cls: 'img-cell', type: 'button', on: { click: () => showImage(it.file) } },
+      img, el('span', { text: imgWhen(it.t) })));
+  }
+  body.appendChild(grid);
+}
+function showImage(file) {
+  const body = $('imgBody');
+  clear(body);
+  $('imgBack').classList.remove('hidden');
+  $('imgHint').classList.add('hidden');
+  const it = imgList.find(x => x.file === file);
+  $('imgTitle').textContent = it ? `Imagem de ${imgWhen(it.t)}` : 'Imagem';
+  const img = el('img', { cls: 'img-full' });
+  img.alt = file; img.src = `/api/drops/${file}`;
+  img.addEventListener('error', () => { img.replaceWith(el('p', { cls: 'hint', text: 'Esta imagem já não existe (nem no ficheiro nem na conversa do agente).' })); });
+  const open = el('a', { cls: 'hint', text: 'Abrir noutra janela (para ampliar ou guardar)' });
+  open.href = `/api/drops/${file}`; open.target = '_blank'; open.rel = 'noopener';
+  body.append(img, open);
+}
 
 // ── copy ─────────────────────────────────────────────────────────────────
 let pendingCopy = null;
@@ -1019,7 +1123,7 @@ async function openCopy(name) {
     copyAllText = screenText(d.text);
     const box = $('copyBlocks');
     clear(box);
-    box.appendChild(el('pre', { cls: 'copy-text', text: copyAllText || 'Ecrã vazio.' }));
+    box.appendChild(copyAllText ? linkified(copyAllText, name) : el('pre', { cls: 'copy-text', text: 'Ecrã vazio.' }));
     $('copyModal').showModal();
     box.scrollTop = box.scrollHeight;
   } catch (e) { toast(e.message, true); }
@@ -1334,6 +1438,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('specCancel').addEventListener('click', () => { pendingSpec = null; $('specModal').close(); });
   $('specOk').addEventListener('click', confirmSpec);
   $('copyClose').addEventListener('click', () => $('copyModal').close());
+  $('imgClose').addEventListener('click', () => $('imgModal').close());
+  $('imgBack').addEventListener('click', () => showImageGrid());
   $('copyAll').addEventListener('click', () => copyText(copyAllText));
   renderSortBtn();
   $('sortBtn').addEventListener('click', () => {

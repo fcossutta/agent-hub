@@ -847,6 +847,28 @@ class TestBoard(Base):
         self.assertTrue(self.backend.normalize_sender(_as_verified("ext:x")).startswith("ext:"))
         self.assertTrue(self.backend.normalize_sender("supa:w20").startswith("ext:"))   # the old path
 
+    def test_sent_images_viewable_after_sweep(self):
+        # 12-20: a drop is deleted after the agent takes it; the viewer reads Claude's copy in the conversation
+        import base64, json as _j
+        from unittest import mock
+        self.backend.create_session("supa:img", profile="claude-fc")
+        fname = "drop-20261219-212206-bddd59.png"
+        self.backend._append_bus_log({"t": 1.0, "event": "human_pty_send", "from": "human", "to": "supa:img",
+                                      "preview": f"/x/agent-hub-drops/{fname}"})
+        self.assertEqual([i["file"] for i in self.backend.session_images("supa:img")], [fname])
+        home = self.root / "home"
+        conv = home / ".claude-x" / "projects" / "p" / "c.jsonl"
+        conv.parent.mkdir(parents=True)
+        png = b"\x89PNG\r\n\x1a\nfake"
+        conv.write_text(_j.dumps({"message": {"content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(png).decode()}},
+            {"type": "text", "text": f"[Image: source: /x/agent-hub-drops/{fname}]"}]}}) + "\n")
+        with mock.patch("pathlib.Path.home", return_value=home):
+            self.assertEqual(self.backend.drop_image(fname), (png, "image/png"))
+            self.assertIsNone(self.backend.drop_image("drop-20261219-212206-000000.png"))
+        with self.assertRaises(BusError):
+            self.backend.drop_image("../secret.png")
+
     def test_delegate_between_agents(self):
         from agent_hub.board import Board
         from agent_hub.mcp_server import MCPServer

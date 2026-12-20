@@ -1638,6 +1638,83 @@ class TmuxBackend:
 
     # ── Operator image drop (web UI drag & drop / clipboard paste) ───────────
 
+    # 12-20 operator: "the images I post here I cannot see". A drop is deleted ~10 min after the agent takes it
+    # (operator rule 12-18), but Claude Code keeps the image in its conversation, right before the text
+    # "[Image: source: <path>]". The viewer reads it from there: nothing new is stored on the Mac.
+    DROP_NAME_RE = re.compile(r"drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)")
+    _IMG_CTYPE = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+
+    def session_images(self, name: str, limit: int = 30) -> list[dict]:
+        """The images the operator sent to this window, newest first (from the bus log)."""
+        clean = validate_session_name(name)
+        p = self.cfg.bus_log_path
+        if not p.exists():
+            return []
+        with open(p, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 6_000_000))
+            tail = fh.read().decode("utf-8", errors="replace")
+        out, seen = [], set()
+        for line in reversed(tail.split("\n")):
+            if "agent-hub-drops" not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("to") != clean or e.get("from") != "human":
+                continue
+            for m in self.DROP_NAME_RE.finditer(str(e.get("preview") or "") + " " + str(e.get("path") or "")):
+                if m.group(0) not in seen:
+                    seen.add(m.group(0))
+                    out.append({"file": m.group(0), "t": e.get("t")})
+            if len(out) >= limit:
+                break
+        return out[:limit]
+
+    def drop_image(self, fname: str) -> tuple[bytes, str] | None:
+        """The bytes of a dropped image: the file while it exists, else the copy in a Claude conversation."""
+        import base64
+        if not self.DROP_NAME_RE.fullmatch(fname or ""):
+            raise BusError("bad image name")
+        ext = fname.rsplit(".", 1)[-1]
+        f = self.cfg.effective_drops_dir / fname
+        if f.is_file():
+            return f.read_bytes(), self._IMG_CTYPE[ext]
+        try:
+            t0 = time.mktime(time.strptime(fname[5:20], "%Y%m%d-%H%M%S"))
+        except ValueError:
+            t0 = 0
+        want = fname.encode()
+        h = Path.home()
+        for conv in sorted(h.glob(".claude*/projects/*/*.jsonl"), key=lambda x: x.stat().st_mtime, reverse=True):
+            try:
+                if conv.stat().st_mtime < t0 - 60:
+                    continue
+                with open(conv, "rb") as fh:
+                    lines = [ln for ln in fh if want in ln]
+            except OSError:
+                continue
+            for ln in lines:
+                try:
+                    content = json.loads(ln).get("message", {}).get("content")
+                except ValueError:
+                    continue
+                if not isinstance(content, list):
+                    continue
+                last_img = None
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "image" and (part.get("source") or {}).get("type") == "base64":
+                        last_img = part["source"]
+                    elif part.get("type") == "text" and fname in str(part.get("text", "")) and last_img:
+                        try:
+                            return base64.b64decode(last_img.get("data", "")), str(last_img.get("media_type") or self._IMG_CTYPE[ext])
+                        except ValueError:
+                            break
+        return None
+
     def save_dropped_image(self, name: str, data: bytes) -> str:
         """Store an operator-dropped image and paste its PATH into the window (not submitted), the
         same thing a terminal does when a file is dragged onto it: Claude Code attaches an image path.

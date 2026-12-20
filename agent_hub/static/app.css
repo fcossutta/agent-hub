@@ -310,3 +310,6 @@ dialog h2 { margin: 0 0 14px; font-size: 19px; font-weight: 800; }
 .img-cell img { width: 100%; height: 160px; object-fit: cover; object-position: top; border-radius: 6px; }
 .img-gone { height: 160px; display: grid; place-items: center; }
 .img-full { width: 100%; height: auto; border-radius: 8px; }
+.img-sec { margin: 6px 0 2px; font-size: 13px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+.img-cap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.img-path { word-break: break-all; font: 11px var(--mono); }

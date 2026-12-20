@@ -869,6 +869,24 @@ class TestBoard(Base):
         with self.assertRaises(BusError):
             self.backend.drop_image("../secret.png")
 
+    def test_agent_shown_images_only_from_its_conversation(self):
+        # 12-20: images an agent showed = image files it named in its conversation; nothing else is served
+        from unittest import mock
+        self.backend.create_session("supa:art", profile="claude-fc")
+        d = Path(tempfile.mkdtemp(dir="/tmp"))
+        shown, other, fake = d / "render.png", d / "other.png", d / "notimg.png"
+        for f in (shown, other):
+            f.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+        fake.write_text("secret")
+        conv = f'{{"text":"see {shown} and {fake}"}}'
+        with mock.patch.object(self.backend, "_conversation_tail", return_value=conv):
+            self.assertEqual([i["path"] for i in self.backend.agent_images("supa:art")], [str(shown)])
+            self.assertEqual(self.backend.agent_image("supa:art", str(shown))[1], "image/png")
+            with self.assertRaises(PermissionDeniedError):
+                self.backend.agent_image("supa:art", str(other))        # a real image, never named
+            with self.assertRaises(BusError):
+                self.backend.agent_image("supa:art", str(fake))         # named, not an image
+
     def test_delegate_between_agents(self):
         from agent_hub.board import Board
         from agent_hub.mcp_server import MCPServer

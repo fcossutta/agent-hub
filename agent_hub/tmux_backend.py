@@ -1672,6 +1672,65 @@ class TmuxBackend:
                 break
         return out[:limit]
 
+    # 12-20 operator: also the images an AGENT wants to show (screenshots, renders: "como no projeto FVG-GT").
+    # They are files on the Mac whose path the agent wrote in its conversation. Served only when: the path is
+    # in that window's Claude conversation, it is under home or the temp dirs, outside secret dirs, and the
+    # bytes are a real PNG/JPEG/GIF/WEBP of at most 25 MB.
+    AGENT_IMG_RE = re.compile(r"(/(?:Users|private/tmp|private/var/folders|tmp)/[^\s\"'`<>|\\()\[\]{}$*]+?\.(?:png|jpe?g|gif|webp))(?![\w.])", re.I)
+    AGENT_IMG_DENY = ("/.ssh/", "/.gnupg/", "/Library/Keychains/", "/.agent-hub/", "/agent-hub-drops/")
+    MAX_AGENT_IMG = 25 * 1024 * 1024
+
+    def _conversation_tail(self, name: str, max_bytes: int = 8_000_000) -> str:
+        from .summaries import Summaries
+        wid = self.resolve_tmux_target(name)
+        summ = Summaries(self)
+        for w in summ._windows():
+            if w.get("window_id") == wid:
+                p = summ._transcript(w["resume_id"])
+                if p:
+                    with open(p, "rb") as f:
+                        f.seek(0, 2)
+                        f.seek(max(0, f.tell() - max_bytes))
+                        return f.read().decode("utf-8", errors="replace")
+        return ""
+
+    def _agent_image_ok(self, path: str) -> bool:
+        if any(d in path for d in self.AGENT_IMG_DENY) or "/../" in path:
+            return False
+        try:
+            st = os.stat(path)
+            if not (0 < st.st_size <= self.MAX_AGENT_IMG) or not os.path.isfile(path):
+                return False
+            with open(path, "rb") as f:
+                return bool(image_ext(f.read(64)))
+        except OSError:
+            return False
+
+    def agent_images(self, name: str, limit: int = 40) -> list[dict]:
+        """Image files the agent of this window named in its conversation, last named first."""
+        tail = self._conversation_tail(name)
+        last: dict[str, int] = {}
+        for m in self.AGENT_IMG_RE.finditer(tail):
+            last[m.group(1)] = m.start()
+        out = []
+        for path, _ in sorted(last.items(), key=lambda kv: -kv[1]):
+            if self._agent_image_ok(path):
+                out.append({"path": path, "file": os.path.basename(path), "t": os.stat(path).st_mtime})
+                if len(out) >= limit:
+                    break
+        return out
+
+    def agent_image(self, name: str, path: str) -> tuple[bytes, str] | None:
+        path = (path or "").strip()
+        if not self.AGENT_IMG_RE.fullmatch(path) or not self._agent_image_ok(path):
+            raise BusError("not an image this agent showed")
+        if path not in self._conversation_tail(name):
+            raise PermissionDeniedError("this path is not in the agent's conversation")
+        with open(path, "rb") as f:
+            data = f.read(self.MAX_AGENT_IMG + 1)
+        ext = image_ext(data)
+        return (data, self._IMG_CTYPE.get(ext, "application/octet-stream")) if ext else None
+
     def drop_image(self, fname: str) -> tuple[bytes, str] | None:
         """The bytes of a dropped image: the file while it exists, else the copy in a Claude conversation."""
         import base64

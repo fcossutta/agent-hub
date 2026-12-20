@@ -531,7 +531,19 @@ class AgentHubServer:
                     await self._send_json(writer, 200, {"ok": True, "event": ev})
                     return
                 if len(parts) == 2 and parts[1] == "images" and method == "GET":
-                    await self._send_json(writer, 200, {"session": sname, "images": await asyncio.to_thread(b.session_images, sname)})
+                    sent = await asyncio.to_thread(b.session_images, sname)
+                    try:
+                        shown = await asyncio.to_thread(b.agent_images, sname)
+                    except (BusError, OSError):
+                        shown = []
+                    await self._send_json(writer, 200, {"session": sname, "images": sent, "agent": shown})
+                    return
+                if len(parts) == 2 and parts[1] == "image" and method == "GET":
+                    got = await asyncio.to_thread(b.agent_image, sname, (qs.get("path") or [""])[0])
+                    if not got:
+                        await self._send_json(writer, 404, {"error": "not an image"})
+                        return
+                    await self._send_raw(writer, 200, got[0], got[1])
                     return
                 if len(parts) == 2 and parts[1] == "capture" and method == "GET":
                     lines = _int_param(qs, "lines", 120, 1, 2000)

@@ -779,7 +779,7 @@ function openPane(name, solo) {
       el('button', { cls: 'ghost back', type: 'button', text: '‹', title: 'Voltar à lista', on: { click: () => closePane(name) } }),
       el('div', { cls: 'pane-title' }, titleEl, subEl),
       el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Copiar', title: 'Ver o texto recente em blocos, cada um com botão de copiar', on: { click: () => openCopy(name) } }),
-      el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Imagens', title: 'Ver as imagens que mandaste a esta sessão', on: { click: () => openImages(name) } }),
+      el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Imagens', title: 'Ver as imagens que o agente te mostrou e as que lhe mandaste', on: { click: () => openImages(name) } }),
       el('div', { cls: 'row-tight' },
         el('button', { cls: 'ghost bar-toggle', type: 'button', text: 'Barra de texto', title: 'Mostrar ou esconder a barra para escrever a mensagem inteira',
           on: { click: () => { paneEl.classList.toggle('show-bar'); refitAll(); if (paneEl.classList.contains('show-bar')) input.focus(); } } }),
@@ -965,7 +965,7 @@ function wireTouchScroll(termEl, term, ws, name) {
     if (!hit) return;
     ev.preventDefault();
     if (hit.kind === 'url') window.open(hit.value, '_blank', 'noopener');
-    else if (hit.kind === 'drop') openImages(name, hit.value);
+    else if (hit.kind === 'drop' || hit.kind === 'path') openImages(name, hit.value);
     else openImages(name);
   }, { passive: false });
   layer.addEventListener('touchcancel', end, { passive: true });
@@ -990,6 +990,7 @@ function refitAll() { setTimeout(() => { for (const e of openPanes.values()) if 
 const URL_RE = /https?:\/\/[^\s<>"'`)\]]+/g;
 const DROP_RE = /drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)/g;
 const IMGREF_RE = /\[Image #\d+\]/g;
+const PATH_IMG_RE = /\/(?:Users|private\/tmp|private\/var\/folders|tmp)\/[^\s"'`<>|\\()\[\]{}$*]+?\.(?:png|jpe?g|gif|webp)(?![\w.])/gi;
 // The text around a screen row as one string: Claude Code breaks a long URL onto the next line (indented),
 // so a line that reaches the right edge is joined to the next one without its leading spaces.
 function tapTarget(term, row, col) {
@@ -1005,7 +1006,7 @@ function tapTarget(term, row, col) {
     if (y === y0) { const c = col - 1 - shift; if (c < 0 || c > line.length) return null; pos = text.length + c; }
     text += line;
   }
-  for (const [re, kind] of [[URL_RE, 'url'], [DROP_RE, 'drop'], [IMGREF_RE, 'ref']]) {
+  for (const [re, kind] of [[URL_RE, 'url'], [DROP_RE, 'drop'], [PATH_IMG_RE, 'path'], [IMGREF_RE, 'ref']]) {
     for (const m of text.matchAll(re)) {
       if (pos >= m.index && pos <= m.index + m[0].length) return { kind, value: m[0].replace(/[.,;:]+$/, '') };
     }
@@ -1015,7 +1016,7 @@ function tapTarget(term, row, col) {
 // Text with its links (open in a new tab) and sent-image names (open the image) made tappable
 function linkified(text, name) {
   const pre = el('pre', { cls: 'copy-text' });
-  const re = /https?:\/\/[^\s<>"'`)\]]+|drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)/g;
+  const re = new RegExp(`${URL_RE.source}|${DROP_RE.source}|${PATH_IMG_RE.source}`, 'gi');
   let at = 0;
   for (const m of text.matchAll(re)) {
     if (m.index > at) pre.appendChild(document.createTextNode(text.slice(at, m.index)));
@@ -1031,13 +1032,26 @@ function linkified(text, name) {
   return pre;
 }
 let imgSession = '', imgList = [];
-async function openImages(name, file) {
+// 12-20: two kinds: images the agent showed (files it named in its conversation) and images the operator sent
+function imgItems(d, name) {
+  const q = encodeURIComponent(name);
+  return [...(d.agent || []).map(x => ({ key: x.path, src: `/api/sessions/${q}/image?path=${encodeURIComponent(x.path)}`, label: x.file, t: x.t, kind: 'agent' })),
+          ...(d.images || []).map(x => ({ key: x.file, src: `/api/drops/${x.file}`, label: 'enviada por ti', t: x.t, kind: 'sent' }))];
+}
+async function openImages(name, key) {
   imgSession = name;
+  const dm = key && key.match(/drop-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpe?g|gif|webp)/);
+  if (dm) key = dm[0];          // a sent image, by its full path: it is served by name
   const dlg = $('imgModal');
-  try {
-    imgList = (await api(`/api/sessions/${encodeURIComponent(name)}/images`)).images || [];
-  } catch (e) { imgList = []; }
-  if (file) showImage(file); else showImageGrid();
+  try { imgList = imgItems(await api(`/api/sessions/${encodeURIComponent(name)}/images`), name); }
+  catch (e) { imgList = []; }
+  if (key && !imgList.some(x => x.key === key || x.key.endsWith('/' + key))) {
+    // a path on screen that is not (yet) in the list: still try it
+    const agentPath = key.startsWith('/');
+    imgList.unshift({ key, src: agentPath ? `/api/sessions/${encodeURIComponent(name)}/image?path=${encodeURIComponent(key)}` : `/api/drops/${key}`,
+                      label: key.split('/').pop(), t: 0, kind: agentPath ? 'agent' : 'sent' });
+  }
+  if (key) showImage(imgList.find(x => x.key === key || x.key.endsWith('/' + key)).key); else showImageGrid();
   if (!dlg.open) dlg.showModal();
 }
 function imgWhen(t) { return t ? new Date(t * 1000).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''; }
@@ -1046,31 +1060,38 @@ function showImageGrid() {
   clear(body);
   $('imgBack').classList.add('hidden');
   $('imgHint').classList.remove('hidden');
-  $('imgTitle').textContent = `Imagens enviadas · ${imgSession}`;
-  if (!imgList.length) { body.appendChild(el('p', { cls: 'hint', text: 'Ainda não mandaste imagens a esta sessão.' })); return; }
-  const grid = el('div', { cls: 'img-grid' });
-  for (const it of imgList) {
-    const img = el('img', { title: it.file });
-    img.loading = 'lazy'; img.alt = it.file; img.src = `/api/drops/${it.file}`;
-    img.addEventListener('error', () => { img.replaceWith(el('div', { cls: 'img-gone', text: 'Já não existe' })); });
-    grid.appendChild(el('button', { cls: 'img-cell', type: 'button', on: { click: () => showImage(it.file) } },
-      img, el('span', { text: imgWhen(it.t) })));
+  $('imgTitle').textContent = `Imagens · ${imgSession}`;
+  if (!imgList.length) { body.appendChild(el('p', { cls: 'hint', text: 'Ainda não há imagens nesta sessão (nem mostradas pelo agente, nem enviadas por ti).' })); return; }
+  for (const [kind, title] of [['agent', 'Mostradas pelo agente'], ['sent', 'Enviadas por ti']]) {
+    const items = imgList.filter(x => x.kind === kind);
+    if (!items.length) continue;
+    body.appendChild(el('h3', { cls: 'img-sec', text: `${title} · ${items.length}` }));
+    const grid = el('div', { cls: 'img-grid' });
+    for (const it of items) {
+      const img = el('img', { title: it.key });
+      img.loading = 'lazy'; img.alt = it.label; img.src = it.src;
+      img.addEventListener('error', () => { img.replaceWith(el('div', { cls: 'img-gone', text: 'Já não existe' })); });
+      grid.appendChild(el('button', { cls: 'img-cell', type: 'button', on: { click: () => showImage(it.key) } },
+        img, el('span', { cls: 'img-cap', text: kind === 'agent' ? `${it.label} · ${imgWhen(it.t)}` : imgWhen(it.t) })));
+    }
+    body.appendChild(grid);
   }
-  body.appendChild(grid);
 }
-function showImage(file) {
+function showImage(key) {
   const body = $('imgBody');
   clear(body);
   $('imgBack').classList.remove('hidden');
   $('imgHint').classList.add('hidden');
-  const it = imgList.find(x => x.file === file);
-  $('imgTitle').textContent = it ? `Imagem de ${imgWhen(it.t)}` : 'Imagem';
+  const it = imgList.find(x => x.key === key);
+  if (!it) { showImageGrid(); return; }
+  $('imgTitle').textContent = it.kind === 'agent' ? it.label : `Imagem de ${imgWhen(it.t)}`;
   const img = el('img', { cls: 'img-full' });
-  img.alt = file; img.src = `/api/drops/${file}`;
-  img.addEventListener('error', () => { img.replaceWith(el('p', { cls: 'hint', text: 'Esta imagem já não existe (nem no ficheiro nem na conversa do agente).' })); });
+  img.alt = it.label; img.src = it.src;
+  img.addEventListener('error', () => { img.replaceWith(el('p', { cls: 'hint', text: 'Esta imagem já não existe (ou não é uma imagem que o agente mostrou).' })); });
   const open = el('a', { cls: 'hint', text: 'Abrir noutra janela (para ampliar ou guardar)' });
-  open.href = `/api/drops/${file}`; open.target = '_blank'; open.rel = 'noopener';
+  open.href = it.src; open.target = '_blank'; open.rel = 'noopener';
   body.append(img, open);
+  if (it.kind === 'agent') body.appendChild(el('p', { cls: 'hint img-path', text: it.key }));
 }
 
 // ── copy ─────────────────────────────────────────────────────────────────

@@ -249,8 +249,8 @@ dialog h2 { margin: 0 0 14px; font-size: 19px; font-weight: 800; }
   .pane-head .row-tight { display: none; }
   .pane-term { padding: 2px 2px 0; }
   /* all keys fit on one row, no sideways scroll */
-  .keys { display: flex; gap: 4px; padding: 5px 6px; overflow: visible; }
-  .keys button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 4px 0; font: 600 14px var(--mono); border-radius: 6px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 6px; overflow: visible; }
+  .keys button { flex: 1 1 calc(100% / 7 - 4px); min-width: 0; min-height: 36px; padding: 4px 0; font: 600 14px var(--mono); border-radius: 6px; }
   .pane-send { gap: 6px; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); }
   .pane-send textarea { font-size: 16px; padding: 6px 10px; }    /* < 16px makes iOS zoom the page on focus */
   .pane-send button { padding: 6px 12px; }
@@ -294,7 +294,7 @@ dialog h2 { margin: 0 0 14px; font-size: 19px; font-weight: 800; }
 .push-pref { display: flex; align-items: center; gap: 6px; padding: 6px 2px; font-size: 14px; }
 #pushBox { margin-top: 14px; }
 .sess-sum { grid-column: 2 / 3; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.keys.chords button.chord { flex: 1 1 auto; background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 700; }
+.keys.chords button.chord { flex: 1 1 auto !important; background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 700; }
 .keys.chords { display: flex; }
 .keys.chords.hidden { display: none; }
 /* 12-19 reload: only where there is no browser bar (Home Screen app) or on a phone */

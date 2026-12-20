@@ -853,7 +853,7 @@ function openPane(name, solo) {
 }
 
 // Keys a phone keyboard lacks: answer menus (1/2/3, arrows, Enter, Esc), Shift+Tab mode, Ctrl+C
-const KEYS = [['Esc', '\x1b', 'Esc'], ['Tab', '\t', 'Tab: aceita a sugestão de prompt do CLI'], ['1', '1', '1'], ['2', '2', '2'], ['3', '3', '3'], ['↑', '\x1b[A', 'Seta para cima'], ['↓', '\x1b[B', 'Seta para baixo'], ['⏎', '\r', 'Enter'], ['⤓', 'BOTTOM', 'Ir para o fim do texto (sai do histórico)'], ['⇧⇥', '\x1b[Z', 'Shift+Tab: muda o modo'], ['^C', '\x03', 'Ctrl+C'], ['⌫', 'CLEAR', 'Apagar o texto escrito na linha do agente (não interrompe o que ele está a fazer)']];
+const KEYS = [['Esc', '\x1b', 'Esc'], ['Tab', '\t', 'Tab: aceita a sugestão de prompt do CLI'], ['1', '1', '1'], ['2', '2', '2'], ['3', '3', '3'], ['⏎', '\r', 'Enter'], ['^C', '\x03', 'Ctrl+C'], ['↑', '\x1b[A', 'Seta para cima'], ['↓', '\x1b[B', 'Seta para baixo'], ['←', '\x1b[D', 'Seta para a esquerda (ex.: baixar o esforço/thinking)'], ['→', '\x1b[C', 'Seta para a direita (ex.: subir o esforço/thinking)'], ['⤓', 'BOTTOM', 'Ir para o fim do texto (sai do histórico)'], ['⇧⇥', '\x1b[Z', 'Shift+Tab: muda o modo'], ['⌫', 'CLEAR', 'Apagar o texto escrito na linha do agente (não interrompe o que ele está a fazer)']];
 // 12-19: clear the agent's input line, all of it: Ctrl+U (delete to line start) + Backspace (join with the line
 // above), paced, because a burst is read as one paste and only partly applied. Never Esc (interrupts the agent).
 async function clearInput(ws) {

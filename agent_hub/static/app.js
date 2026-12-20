@@ -853,7 +853,7 @@ function openPane(name, solo) {
 }
 
 // Keys a phone keyboard lacks: answer menus (1/2/3, arrows, Enter, Esc), Shift+Tab mode, Ctrl+C
-const KEYS = [['Esc', '\x1b', 'Esc'], ['Tab', '\t', 'Tab: aceita a sugestão de prompt do CLI'], ['1', '1', '1'], ['2', '2', '2'], ['3', '3', '3'], ['↑', '\x1b[A', 'Seta para cima'], ['↓', '\x1b[B', 'Seta para baixo'], ['⏎', '\r', 'Enter'], ['⇧⇥', '\x1b[Z', 'Shift+Tab: muda o modo'], ['^C', '\x03', 'Ctrl+C'], ['⌫', 'CLEAR', 'Apagar o texto escrito na linha do agente (não interrompe o que ele está a fazer)']];
+const KEYS = [['Esc', '\x1b', 'Esc'], ['Tab', '\t', 'Tab: aceita a sugestão de prompt do CLI'], ['1', '1', '1'], ['2', '2', '2'], ['3', '3', '3'], ['↑', '\x1b[A', 'Seta para cima'], ['↓', '\x1b[B', 'Seta para baixo'], ['⏎', '\r', 'Enter'], ['⤓', 'BOTTOM', 'Ir para o fim do texto (sai do histórico)'], ['⇧⇥', '\x1b[Z', 'Shift+Tab: muda o modo'], ['^C', '\x03', 'Ctrl+C'], ['⌫', 'CLEAR', 'Apagar o texto escrito na linha do agente (não interrompe o que ele está a fazer)']];
 // 12-19: clear the agent's input line, all of it: Ctrl+U (delete to line start) + Backspace (join with the line
 // above), paced, because a burst is read as one paste and only partly applied. Never Esc (interrupts the agent).
 async function clearInput(ws) {
@@ -865,6 +865,33 @@ async function clearInput(ws) {
   }
   if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'input', data: '\x15' }));
 }
+// 12-20: back to the end of the text. Claude Code's own scroll view offers "Jump to bottom (click)": click it
+// when it is on screen. Otherwise wheel-down in bursts: it scrolls Claude's view down, and tmux copy mode
+// leaves itself at the bottom. Wheel-down at the bottom does nothing, so too many is harmless.
+async function scrollToBottom(e) {
+  const term = e.term, ws = e.ws;
+  const clickJump = () => {
+    if (!term) return false;
+    const buf = term.buffer.active;
+    for (let r = term.rows - 1; r >= 0; r--) {
+      const l = buf.getLine(buf.viewportY + r), t = l ? l.translateToString(true) : '';
+      const i = t.indexOf('Jump to bottom');
+      if (i >= 0) {
+        const c = i + 3, y = r + 1;
+        ws.send(JSON.stringify({ type: 'input', data: `\x1b[<0;${c};${y}M\x1b[<0;${c};${y}m` }));
+        return true;
+      }
+    }
+    return false;
+  };
+  if (clickJump()) return;
+  const cols = term ? Math.max(1, Math.floor(term.cols / 2)) : 1, rows = term ? Math.max(1, Math.floor(term.rows / 2)) : 1;
+  for (let i = 0; i < 8 && ws.readyState === 1; i++) {
+    ws.send(JSON.stringify({ type: 'input', data: `\x1b[<65;${cols};${rows}M`.repeat(40) }));
+    await new Promise(r => setTimeout(r, 120));
+    if (clickJump()) return;
+  }
+}
 function keyRow(name) {
   const row = el('div', { cls: 'keys' });
   for (const [t, seq, tip] of KEYS) {
@@ -872,6 +899,7 @@ function keyRow(name) {
       const e = openPanes.get(name);
       if (e?.ws?.readyState !== 1) { toast('Terminal desligado.', true); return; }
       if (seq === 'CLEAR') clearInput(e.ws);
+      else if (seq === 'BOTTOM') scrollToBottom(e);
       else e.ws.send(JSON.stringify({ type: 'input', data: seq }));
     } } });
     b.addEventListener('mousedown', (ev) => ev.preventDefault());   // keep the keyboard / focus where it is

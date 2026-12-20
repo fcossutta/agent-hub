@@ -1208,6 +1208,67 @@ class TmuxBackend:
                               "was": clean})
         return f"{proj}:{new}"
 
+    # 12-20 operator: the drag order inside a tmux group is applied in tmux too, and a window can leave its group
+    # (a new tmux session) or move to another one. Window ids never change, so order, talk grants and plan
+    # signals follow the window; the hub NAME changes (project:w<id>), and same-group talk changes with it.
+    GROUP_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,31}")
+
+    def reorder_group(self, project: str, wids: list) -> list[str]:
+        """Put the windows of one tmux session in this order (swap-window: ids, processes and panes stay)."""
+        if not isinstance(wids, list) or len(wids) > 200:
+            raise BusError("order must be a list of window ids")
+        live = self._live_tmux_windows()
+        mine = {w: i for w, i in live.items() if i["project"] == project}
+        if not mine:
+            raise BusError(f"tmux group {project!r} not found")
+        want = [w for w in dict.fromkeys(str(w) for w in wids) if w in mine]
+        want += sorted((w for w in mine if w not in want), key=lambda w: mine[w]["window_index"])
+        slots = sorted(i["window_index"] for i in mine.values())
+        at = {w: mine[w]["window_index"] for w in mine}          # window -> index, kept current while swapping
+        by_idx = {v: k for k, v in at.items()}
+        for slot, w in zip(slots, want):
+            cur = by_idx[slot]
+            if cur == w:
+                continue
+            self._run_tmux(["swap-window", "-d", "-s", w, "-t", cur])
+            at[w], at[cur] = slot, at[w]
+            by_idx[at[w]], by_idx[at[cur]] = w, cur
+        self._append_bus_log({"t": round(time.time(), 2), "event": "tmux_reorder", "from": "human", "to": project,
+                              "order": want})
+        return want
+
+    def move_to_group(self, name: str, group: str, create: bool) -> str:
+        """Move one window to another tmux session (create=True: a new one). Returns its new hub name."""
+        clean = validate_session_name(name)
+        group = (group or "").strip()
+        if not self.GROUP_RE.fullmatch(group) or group.startswith(TMUX_VIEW_PREFIX):
+            raise BusError("nome de grupo inválido: letras, números, - e _, até 32, a começar por letra")
+        if self.is_managed(clean):
+            raise BusError("janela criada pelo hub: o nome dela inclui o grupo, por isso não muda de grupo")
+        wid = self.resolve_tmux_target(clean)
+        live = self._live_tmux_windows()
+        src = live[wid]["project"]
+        if src == group:
+            raise BusError(f"a janela já está no grupo {group}")
+        exists = any(i["project"] == group for i in live.values())
+        if create and exists:
+            raise BusError(f"já existe um grupo {group}: escolhe \"Mover para o grupo\"")
+        if not create and not exists:
+            raise BusError(f"o grupo {group} não existe")
+        if create:
+            # a session always starts with a window: make a placeholder, move ours in, then close the placeholder
+            proc = self._run_tmux(["new-session", "-d", "-s", group, "-P", "-F", "#{window_id}", "-c", live[wid].get("cwd") or str(Path.home())])
+            tmp = proc.stdout.decode().strip()
+            self._run_tmux(["move-window", "-d", "-s", wid, "-t", f"={group}:"])
+            if re.fullmatch(r"@\d+", tmp):
+                self._run_tmux(["kill-window", "-t", tmp], check=False)
+        else:
+            self._run_tmux(["move-window", "-d", "-s", wid, "-t", f"={group}:"])
+        new = f"{group}:w{wid[1:]}"
+        self._append_bus_log({"t": round(time.time(), 2), "event": "move_group", "from": "human", "to": new,
+                              "was": clean, "created": bool(create)})
+        return new
+
     def set_readable_by_agents(self, name: str, readable: bool) -> dict:
         clean = validate_session_name(name)
         with self._locked():

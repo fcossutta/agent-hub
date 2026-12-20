@@ -494,6 +494,11 @@ class AgentHubServer:
                     newname = await asyncio.to_thread(b.rename_window, sname, str(data.get("name", "")))
                     await self._send_json(writer, 200, {"ok": True, "name": newname})
                     return
+                if len(parts) == 2 and parts[1] == "group" and method == "POST":
+                    data = self._json(body)
+                    newname = await asyncio.to_thread(b.move_to_group, sname, str(data.get("group", "")), bool(data.get("create")))
+                    await self._send_json(writer, 200, {"ok": True, "name": newname})
+                    return
                 if len(parts) == 2 and parts[1] == "talk" and method == "POST":
                     data = self._json(body)
                     ok = await asyncio.to_thread(b.set_agents_may_talk, sname, bool(data.get("allowed", False)))
@@ -609,6 +614,11 @@ class AgentHubServer:
                     await asyncio.to_thread(Board(b).delete_finding, parts[0], parts[2])
                     await self._send_json(writer, 200, {"ok": True})
                     return
+            if method == "POST" and path == "/api/tmux-order":
+                data = self._json(body)
+                order = await asyncio.to_thread(b.reorder_group, str(data.get("project", "")), data.get("order"))
+                await self._send_json(writer, 200, {"ok": True, "order": order})
+                return
             if method == "POST" and path == "/api/order":
                 data = self._json(body)
                 await self._send_json(writer, 200, await asyncio.to_thread(b.set_order, data.get("order")))

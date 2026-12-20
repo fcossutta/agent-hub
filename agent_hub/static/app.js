@@ -239,7 +239,7 @@ function renderSessionsBody(list) {
       return pa < 0 ? (a.interaction_seconds || 0) - (b.interaction_seconds || 0) : pa - pb;
     });
     const rows = el('div', { cls: 'rows sortable' });
-    for (const s of items) rows.appendChild(sessionRow(s, true));
+    for (const s of items) rows.appendChild(sessionRow(s, 'manual'));
     list.appendChild(el('div', { cls: 'group' }, el('div', { cls: 'group-head' }, el('span', { text: `A minha ordem · ${items.length} · arrasta ⠿` })), rows));
     return;
   }
@@ -255,8 +255,10 @@ function renderSessionsBody(list) {
     const grp = el('div', { cls: 'group' + (state.closed.has(proj) && !state.filter ? ' closed' : '') });
     const head = el('div', { cls: 'group-head', on: { click: () => { state.closed.has(proj) ? state.closed.delete(proj) : state.closed.add(proj); localStorage.setItem('hub.closed', JSON.stringify([...state.closed])); renderSessions(); } } },
       el('span', { text: `${proj} · ${items.length}` }), el('span', { cls: 'caret', text: '▾' }));
-    const rows = el('div', { cls: 'rows' });
-    for (const s of items) rows.appendChild(sessionRow(s));
+    const rows = el('div', { cls: 'rows sortable' });
+    rows.dataset.project = proj;
+    const canDrag = !state.filter && items.length > 1;
+    for (const s of items) rows.appendChild(sessionRow(s, canDrag ? 'tmux' : false));
     grp.appendChild(head);
     grp.appendChild(rows);
     list.appendChild(grp);
@@ -310,6 +312,14 @@ function wireDrag(grip, row) {
     dragging = null;
     suppressClickUntil = Date.now() + 400;
     const order = [...box.children].map(c => c.dataset.wid).filter(Boolean);
+    if (box.dataset.project) {      // "Por tmux": the order of the windows in that tmux group
+      try {
+        await api('/api/tmux-order', { method: 'POST', body: JSON.stringify({ project: box.dataset.project, order }) });
+        toast(`Ordem aplicada no tmux (${box.dataset.project}).`);
+      } catch (e) { toast(e.message, true); }
+      refreshAll();
+      return;
+    }
     const at = new Map(order.map((w, i) => [w, i]));
     // windows hidden by a filter keep their places after the visible ones
     const rest = state.sessions.filter(x => !at.has(x.window_id) && (x.order ?? -1) >= 0).sort((a, b) => a.order - b.order).map(x => x.window_id);
@@ -338,8 +348,7 @@ function wireLongPress(row, s) {
       fired = true;
       suppressClickUntil = Date.now() + 1500;
       if (navigator.vibrate) navigator.vibrate(15);
-      if (s.managed) toast(`"${label(s)}" foi criada pelo hub e mantém o nome ${s.name}.`);
-      else renameWindow(s);
+      openSettings(s);
       suppressClickUntil = Date.now() + 1500;   // prompt() blocked until now
     }, 550);
   }, { passive: true });
@@ -393,21 +402,13 @@ async function answerRequest(s, decision, btn) {
 function sessionRow(s, sortable = false) {
   const name = s.name;
   const tag = KNOWN_TAGS.has(s.profile) ? s.profile : 'external';
-  const acts = el('div', { cls: 'sess-acts', on: { click: (ev) => ev.stopPropagation() } },
-    el('button', { cls: 'ghost', type: 'button', text: '⧉', title: 'Abrir ao lado', on: { click: () => openPane(name, false) } }),
-    !s.managed ? el('button', { cls: 'ghost', type: 'button', text: '✎', title: `Mudar o nome que os agentes usam (agora: ${agentName(s)})`, on: { click: () => renameWindow(s) } }) : null,
-    !['shell', 'external'].includes(s.profile) ? el('button', { cls: 'ghost' + (s.agents_may_talk ? ' on' : ''), type: 'button', text: '💬',
-      title: s.agents_may_talk ? 'Agentes de outros tmux podem escrever nesta janela e ler o ecrã. Clicar para fechar. (Os do mesmo tmux podem sempre.)' : 'Abrir esta janela a agentes de outros tmux (os do mesmo tmux já podem)',
-      on: { click: () => setTalk(s, !s.agents_may_talk) } }) : null,
-    s.managed ? el('button', { cls: 'ghost', type: 'button', text: s.readable_by_agents ? '🔓' : '🔒',
-      title: s.readable_by_agents ? 'Outros agentes podem ler este ecrã' : 'Ecrã privado',
-      on: { click: () => toggleReadable(name, !s.readable_by_agents) } }) : null,
-    s.managed ? el('button', { cls: 'ghost danger', type: 'button', text: '✕', title: 'Fechar esta janela', on: { click: () => killSession(s) } }) : null);
+  const more = el('button', { cls: 'ghost more', type: 'button', text: '⋯', title: 'Definições desta sessão',
+    on: { click: (ev) => { ev.stopPropagation(); openSettings(s); } } });
   const sub = el('div', { cls: 'sess-sub' },
     el('span', { cls: 'tag ' + tag, text: tag === 'external' ? (s.current_command || 'outro') : tag }),
     el('span', { text: ` · ${where(s)} · ${base(s.cwd)}` }),
     s.unread_inbox > 0 ? el('span', { cls: 'tag unread', text: ` · ${Number(s.unread_inbox)} msg` }) : null);
-  if (s.agents_may_talk) sub.appendChild(el('span', { cls: 'tag talk', text: ' · 💬 aberto a outros tmux' }));
+  if (s.agents_may_talk) sub.appendChild(el('span', { cls: 'tag talk', text: ' · aberto a outros grupos' }));
   const att = attention(s);
   if (att === 'needs') sub.insertBefore(el('span', { cls: 'badge needs', text: 'à tua espera' }), sub.firstChild);
   const reqBox = (att === 'needs' && s.request) ? requestBox(s) : null;
@@ -419,7 +420,7 @@ function sessionRow(s, sortable = false) {
     stateDot(s),
     el('span', { cls: 'sess-name', text: label(s) }),
     el('span', { cls: 'sess-age', text: ago(s.interaction_seconds ?? s.idle_seconds), title: 'Última mensagem na conversa' }),
-    acts, sub, s.summary ? el('div', { cls: 'sess-sum', text: s.summary, title: 'Resumo automático (Haiku) da conversa' }) : null, planLine, reqBox,
+    more, sub, s.summary ? el('div', { cls: 'sess-sum', text: s.summary, title: 'Resumo automático (Haiku) da conversa' }) : null, planLine, reqBox,
     el('button', { cls: 'star' + (s.favorite ? ' on' : ''), type: 'button', text: s.favorite ? '★' : '☆',
       title: s.favorite ? 'Tirar das preferidas' : 'Marcar como preferida',
       on: { click: (ev) => { ev.stopPropagation(); setFavorite(s, !s.favorite); } } }));
@@ -427,7 +428,8 @@ function sessionRow(s, sortable = false) {
   row.dataset.wid = s.window_id || '';
   if (sortable) {
     row.classList.add('sortable');
-    const grip = el('span', { cls: 'grip', text: '⠿', title: 'Arrastar para mudar a ordem' });
+    if (sortable === 'manual') row.classList.add('manual');
+    const grip = el('span', { cls: 'grip', text: '⠿', title: sortable === 'tmux' ? 'Arrastar para mudar a ordem no grupo (também no tmux)' : 'Arrastar para mudar a ordem' });
     row.appendChild(grip);
     wireDrag(grip, row);
   }
@@ -779,6 +781,7 @@ function openPane(name, solo) {
       el('button', { cls: 'ghost back', type: 'button', text: '‹', title: 'Voltar à lista', on: { click: () => closePane(name) } }),
       el('div', { cls: 'pane-title' }, titleEl, subEl),
       el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Copiar', title: 'Ver o texto recente em blocos, cada um com botão de copiar', on: { click: () => openCopy(name) } }),
+      el('button', { cls: 'ghost copy-btn', type: 'button', text: '⋯', title: 'Definições desta sessão', on: { click: () => { const x = state.sessions.find(z => z.name === name); if (x) openSettings(x); } } }),
       el('button', { cls: 'ghost copy-btn', type: 'button', text: 'Imagens', title: 'Ver as imagens que o agente te mostrou e as que lhe mandaste', on: { click: () => openImages(name) } }),
       el('div', { cls: 'row-tight' },
         el('button', { cls: 'ghost bar-toggle', type: 'button', text: 'Barra de texto', title: 'Mostrar ou esconder a barra para escrever a mensagem inteira',
@@ -1282,6 +1285,69 @@ async function setFavorite(s, on) {
     refreshAll();
   } catch (e) { s.favorite = !on; renderSessions(); toast(e.message, true); }
 }
+// 12-20 (PFD): one settings sheet per session instead of icons on every row. Rows keep state + identity;
+// the sheet groups name, communication, group (with what changes) and a red zone for closing.
+function openSettings(s) {
+  const dlg = $('setModal'), body = $('setBody');
+  clear(body);
+  $('setTitle').textContent = label(s);
+  $('setSub').textContent = `${agentName(s)} · ${s.project} · janela #${s.window_index ?? '?'} · ${base(s.cwd)}`;
+  const sec = (title, ...kids) => el('section', { cls: 'set-sec' }, el('h3', { text: title }), ...kids);
+  const btn = (text, fn, cls = '') => el('button', { cls: 'set-btn ' + cls, type: 'button', text, on: { click: fn } });
+  const agent = !['shell', 'external'].includes(s.profile);
+  if (!isPhone()) body.appendChild(btn('Abrir ao lado', () => { dlg.close(); openPane(s.name, false); }));
+  body.appendChild(sec('Nome para os agentes',
+    el('p', { cls: 'hint', text: s.managed ? `${s.name} (criada pelo hub: o nome fica o da criação).` : `Agora: ${agentName(s)}.` }),
+    s.managed ? null : btn('Mudar o nome…', () => { dlg.close(); renameWindow(s); })));
+  if (agent || s.managed) {
+    const talk = el('input'); talk.type = 'checkbox'; talk.checked = !!s.agents_may_talk;
+    talk.addEventListener('change', () => setTalk(s, talk.checked));
+    const kids = [];
+    if (agent) kids.push(el('label', { cls: 'set-switch' }, talk, el('span', { text: 'Agentes de outros grupos podem falar com este agente' })),
+      el('p', { cls: 'hint', text: `Os agentes do grupo ${s.project} falam sempre com ele. Ligado: também os de outros grupos lhe escrevem e leem o ecrã.` }));
+    if (s.managed) {
+      const rd = el('input'); rd.type = 'checkbox'; rd.checked = !!s.readable_by_agents;
+      rd.addEventListener('change', () => toggleReadable(s.name, rd.checked));
+      kids.push(el('label', { cls: 'set-switch' }, rd, el('span', { text: 'Outros agentes podem ler o ecrã' })));
+    }
+    body.appendChild(sec('Comunicação', ...kids));
+  }
+  const groups = [...new Set(state.sessions.map(x => x.project))].filter(g => g !== s.project).sort();
+  const sel = el('select', { cls: 'set-select' });
+  for (const g of groups) { const o = el('option', { text: g }); o.value = g; sel.appendChild(o); }
+  const alone = state.sessions.filter(x => x.project === s.project).length === 1;
+  body.appendChild(sec(`Grupo: ${s.project}`,
+    s.managed ? el('p', { cls: 'hint', text: 'Janela criada pelo hub: o nome inclui o grupo, por isso não muda de grupo.' }) :
+    el('div', { cls: 'set-col' },
+      btn('Separar num grupo novo…', () => moveGroup(s, null, alone)),
+      groups.length ? el('div', { cls: 'set-row' }, sel, btn('Mover', () => moveGroup(s, sel.value, alone))) : null,
+      el('p', { cls: 'hint', text: 'O agente continua a correr. Arrastar ⠿ na vista "Por tmux" muda a ordem dentro do grupo.' }))));
+  if (s.managed) body.appendChild(sec('Zona perigosa', btn('Fechar janela', () => { dlg.close(); killSession(s); }, 'danger')));
+  if (!dlg.open) dlg.showModal();
+}
+async function moveGroup(s, group, alone) {
+  const create = !group;
+  if (create) {
+    group = prompt('Nome do grupo novo (letras, números, - e _):', '');
+    if (!group) return;
+    group = group.trim();
+  }
+  const newName = `${group}:w${String(s.window_id || '').replace('@', '')}`;
+  const msg = `${create ? 'Separar' : 'Mover'} "${label(s)}" para o grupo ${group}?\n\n` +
+    `• O nome para os agentes passa de ${agentName(s)} a ${newName}. Mensagens, planos e agentes que usam o nome antigo deixam de o encontrar.\n` +
+    `• Deixa de falar livremente com os agentes de ${s.project}` + (create ? '.' : ` e passa a falar com os de ${group}.`) + '\n' +
+    (alone ? `• O grupo ${s.project} fica vazio e desaparece.\n` : '') +
+    '• O agente continua a correr; nada se perde.';
+  if (!confirm(msg)) return;
+  try {
+    const d = await api(`/api/sessions/${encodeURIComponent(s.name)}/group`, { method: 'POST', body: JSON.stringify({ group, create }) });
+    $('setModal').close();
+    closePane(s.name);
+    toast(`Agora é ${d.name}.`);
+    refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
 async function setTalk(s, allowed) {
   try {
     await api(`/api/sessions/${encodeURIComponent(s.name)}/talk`, { method: 'POST', body: JSON.stringify({ allowed }) });
@@ -1488,6 +1554,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('specOk').addEventListener('click', confirmSpec);
   $('copyClose').addEventListener('click', () => $('copyModal').close());
   $('imgClose').addEventListener('click', () => $('imgModal').close());
+  $('setClose').addEventListener('click', () => $('setModal').close());
   $('imgBack').addEventListener('click', () => showImageGrid());
   $('copyAll').addEventListener('click', () => copyText(copyAllText));
   renderSortBtn();

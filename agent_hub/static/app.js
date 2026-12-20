@@ -1322,7 +1322,8 @@ function openSettings(s) {
       btn('Separar num grupo novo…', () => moveGroup(s, null, alone)),
       groups.length ? el('div', { cls: 'set-row' }, sel, btn('Mover', () => moveGroup(s, sel.value, alone))) : null,
       el('p', { cls: 'hint', text: 'O agente continua a correr. Arrastar ⠿ na vista "Por tmux" muda a ordem dentro do grupo.' }))));
-  if (s.managed) body.appendChild(sec('Zona perigosa', btn('Fechar janela', () => { dlg.close(); killSession(s); }, 'danger')));
+  body.appendChild(sec('Zona perigosa', btn('Fechar esta sessão', () => { if (killSession(s)) dlg.close(); }, 'danger'),
+    el('p', { cls: 'hint', text: 'Fecha a janela do tmux: o agente (ou o programa) que lá corre termina.' })));
   if (!dlg.open) dlg.showModal();
 }
 async function moveGroup(s, group, alone) {
@@ -1447,8 +1448,14 @@ async function createSession(ev) {
   } catch (e) { toast(e.message, true); }
 }
 
-async function killSession(s) {
-  if (!confirm(`Fechar a janela "${label(s)}" (${where(s)})? O agente que lá corre termina.`)) return;
+function killSession(s) {
+  const busy = s.state === 'working' ? `\n\nATENÇÃO: o agente está a trabalhar agora; o trabalho em curso é interrompido.` : '';
+  const last = state.sessions.filter(x => x.project === s.project).length === 1 ? `\nÉ a última janela do grupo ${s.project}: o grupo desaparece.` : '';
+  if (!confirm(`Fechar a sessão "${label(s)}" (${where(s)})?\nO agente (ou programa) que lá corre termina e a janela do tmux fecha.${last}${busy}`)) return false;
+  doKill(s);
+  return true;
+}
+async function doKill(s) {
   try {
     closePane(s.name);
     await api(`/api/sessions/${encodeURIComponent(s.name)}`, { method: 'DELETE' });
